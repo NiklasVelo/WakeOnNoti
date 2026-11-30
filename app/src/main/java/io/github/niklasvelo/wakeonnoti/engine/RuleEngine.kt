@@ -53,6 +53,7 @@ object RuleEngine {
     }
 
     fun onNotification(context: Context, e: NotiEvent) {
+        answered(context, e)
         if (!isNew(e)) return
         if (Store.settings.logNotifications) {
             EventLog.add(LogKind.NOTIFICATION, listOf(e.appName, e.title).filter { it.isNotBlank() }.joinToString(": "), e.text, e.pkg)
@@ -60,12 +61,27 @@ object RuleEngine {
         Store.rules.filter { it.enabled && Matcher.matches(it, e) && cooledDown(it, e.time) }.forEach { fire(context, it, e) }
     }
 
+    /**
+     * A call that rang an alarm was answered: whoever answered is awake, and the alarm would
+     * otherwise go on beside the call. Only phone apps that mark the call answered (Android 12+
+     * CallStyle, e.g. Google's Phone) and keep its notification under the same key.
+     */
+    private fun answered(context: Context, e: NotiEvent) {
+        if (e.callType != ContactMatch.CALL_ONGOING || e.key.isEmpty()) return
+        val ringing = AlarmService.current.value ?: return
+        if (ringing.key != e.key) return
+        AlarmService.stop(context)
+        EventLog.add(LogKind.INFO, "Alarm stopped: the call was answered", "\"${ringing.rule}\" · ${e.appName}: ${e.title}", e.pkg)
+    }
+
     fun fire(context: Context, rule: Rule, e: NotiEvent, test: Boolean = false) {
         val what = rule.actions.joinToString(", ") { describe(it) }.ifEmpty { "no actions" }
+        // which contact and how: tells what an app gives about its sender, when one fires or not
+        val from = if (test) null else Matcher.contact(rule, e)?.let { (c, via) -> "Contact: ${c.label} (by ${via.label})" }
         EventLog.add(
             LogKind.FIRED,
             (if (test) "Test: " else "") + "\"${rule.label}\" → $what",
-            listOf(e.appName + ": " + e.title, e.text).filter { it.isNotBlank() }.joinToString("\n"),
+            listOfNotNull(e.appName + ": " + e.title, from, e.text).filter { it.isNotBlank() }.joinToString("\n"),
             e.pkg,
         )
         for (action in rule.actions) {

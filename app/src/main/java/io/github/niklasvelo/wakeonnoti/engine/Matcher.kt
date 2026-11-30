@@ -3,6 +3,7 @@ package io.github.niklasvelo.wakeonnoti.engine
 import io.github.niklasvelo.wakeonnoti.data.MatchField
 import io.github.niklasvelo.wakeonnoti.data.MatchMode
 import io.github.niklasvelo.wakeonnoti.data.Rule
+import io.github.niklasvelo.wakeonnoti.data.RuleContact
 
 val Rule.label get() = name.ifBlank { "Unnamed rule" }
 
@@ -10,6 +11,7 @@ object Matcher {
     fun matches(rule: Rule, e: NotiEvent): Boolean {
         if (rule.skipOngoing && (e.ongoing || e.foregroundService)) return false
         if (rule.apps.isNotEmpty() && e.pkg !in rule.apps) return false
+        if (rule.contacts.isNotEmpty() && contact(rule, e) == null) return false
         val hay = when (rule.field) {
             MatchField.TITLE -> e.title
             MatchField.TEXT -> e.text
@@ -23,6 +25,10 @@ object Matcher {
                 rule.keywords.any { pattern(rule, it)?.containsMatchIn(hay) == true }
         }
     }
+
+    /** The first of the rule's contacts that [e] is from, and how that showed; null if none. */
+    fun contact(rule: Rule, e: NotiEvent): Pair<RuleContact, ContactMatch.Via>? =
+        rule.contacts.firstNotNullOfOrNull { c -> ContactMatch.match(c, e)?.let { c to it } }
 
     /** null for an invalid pattern; the editor shows the error, matching just skips it. */
     fun pattern(rule: Rule, p: String): Regex? = runCatching { Regex(p, options(rule)) }.getOrNull()

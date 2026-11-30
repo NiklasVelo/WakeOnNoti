@@ -43,18 +43,21 @@ data class AlarmInfo(
     val vibrate: Boolean = true,
     val autoStopMin: Int = 10,
     val at: Long = System.currentTimeMillis(),
+    /** The notification that started it; answering that call stops it (RuleEngine). */
+    val key: String = "",
 ) {
     val summary get() = listOf(app, title).filter { it.isNotBlank() }.joinToString(": ")
 
     fun toBundle() = bundleOf(
         "rule" to rule, "app" to app, "title" to title, "text" to text, "soundUri" to soundUri,
         "useSystemVolume" to useSystemVolume, "volume" to volume,
-        "vibrate" to vibrate, "autoStopMin" to autoStopMin, "at" to at,
+        "vibrate" to vibrate, "autoStopMin" to autoStopMin, "at" to at, "key" to key,
     )
 
     companion object {
         fun of(rule: Rule, e: NotiEvent, a: RuleAction.Alarm) = AlarmInfo(
             rule.label, e.appName, e.title, e.text, a.soundUri, a.useSystemVolume, a.volume, a.vibrate, a.autoStopMin,
+            key = e.key,
         )
 
         fun from(b: Bundle?): AlarmInfo? = b?.getString("rule")?.let {
@@ -69,6 +72,7 @@ data class AlarmInfo(
                 vibrate = b.getBoolean("vibrate", true),
                 autoStopMin = b.getInt("autoStopMin", 10),
                 at = b.getLong("at", System.currentTimeMillis()),
+                key = b.getString("key").orEmpty(),
             )
         }
     }

@@ -65,8 +65,9 @@ the policy current at the time, these are from memory:
   `Store.kt` (filesDir/config.json, AtomicFile, single writer thread),
   `AutoAiLeftovers.kt` (what 0.2.9 and older left behind, no Android in it, unit-tested),
   `EventLog.kt` (filesDir/log.json, newest first, 200 entries).
-- `engine/` - `NotiEvent` (flattens a notification to title/text),
-  `Matcher`, `RuleEngine` (dedupe, cooldown, dispatch).
+- `engine/` - `NotiEvent` (flattens a notification to title/text, plus its people and call type),
+  `Matcher`, `ContactMatch` (the rule's contacts: link, number, name; no Android, unit-tested),
+  `RuleEngine` (dedupe, cooldown, dispatch, stops an alarm when its call is answered).
 - `system/` - `NotiListener` (the NotificationListenerService; `isLive()` is the real
   binding check), `ListenerDoctor` (self-check every 2 min + on resume/boot/job, repair
   ladder, outage notification, the status the UI shows), `Health` (permission checks,
@@ -77,7 +78,8 @@ the policy current at the time, these are from memory:
   auto-stop), `AlarmActivity` (full-screen over lock screen).
 - `actions/` - `Http`, `Webhook`.
 - `update/Updater.kt` - check, download, sha256, PackageInstaller session.
-- `ui/` - plain screen stack in `MainActivity` (no nav library).
+- `ui/` - plain screen stack in `MainActivity` (no nav library). `ContactChips` opens the system
+  contact picker.
 
 ## Testing
 
@@ -214,6 +216,33 @@ device has polled once. Nothing touches the live instance, its memory or the rea
   option, ongoing posts, their in-place updates and both kinds of service were received and did
   not fire, also after a restart; a normal post did, and so did an ongoing one that turned normal
   with new text. Without the option all of them fired.
+- **Contacts in rules (0.4.0) need no contacts permission.** `ACTION_PICK` on `Phone.CONTENT_URI`
+  grants a read of the one data row picked (display_name, display_name_alt, lookup, number); the rule
+  keeps that copy (`RuleContact`), so a renamed contact keeps its old name until picked again. The
+  plain contact list (`Contacts.CONTENT_URI`, no number) is only the fallback. Old files without
+  `contacts` load as "from anyone"; versions before 0.4.0 ignore the field and fire such a rule for
+  everyone. Matching (`ContactMatch`): a `content://com.android.contacts/contacts/lookup/<key>` person
+  (lookup keys compared by their "."-joined parts, ".." is a dot inside a part), a `tel:` person or a
+  number in the title (same last >= 7 digits, only a trunk 0 or the same country code before them),
+  or the name (or the reversed name) in the title as whole words. Never the text: in a group chat it
+  is other people's words. For chats only the newest sender counts, not `EXTRA_PEOPLE_LIST` (everyone
+  in it).
+  What Google's Phone app gives (emulator API 35, 2026-11-30, real calls via `adb emu gsm call|accept|cancel
+  <number>`): CallStyle with `android.callType` 1 (incoming) that turns into 2 (ongoing, text "Ongoing
+  call") **under the same key** when answered, `android.callPerson` + `people.list` with the contact's
+  lookup URI ("by contact link"), flags ONGOING|FOREGROUND_SERVICE (so "Skip ongoing" silences calls,
+  the editor warns), a full-screen intent while ringing. Hence: an ongoing call never matches a
+  contact, and the ongoing update stops the alarm that its ringing started (`AlarmInfo.key`); hanging
+  up does not (the person may still be asleep). A missed call is a new notification per call (tag
+  `MissedCall_content://call_log/calls/<n>`, category missed_call, title = name or number) and fires
+  again; the editor suggests a cooldown. A number the phone app did not resolve (national format on an
+  emulator set to US) is the title, matched by number. Renaming a contact that lives only on the phone
+  changes its lookup key (the `0r<id>-<name>` part), so the link stops matching; the number still did.
+  A second call within 30 s of the first reads the same and is taken for a repeat (the dedupe window).
+  Samsung's phone app (One UI) and WhatsApp calls are not verified: the log line "Contact: X (by
+  link|number|name)" shows what a phone gives. Test contacts: `content insert --uri
+  content://com.android.contacts/raw_contacts --bind account_type:n: --bind account_name:n:`, then data
+  rows with `mimetype:s:vnd.android.cursor.item/name` / `phone_v2`.
 - **Android can hide a notification's text from a listener.** On API 35 the listener got
   "Sensitive notification content hidden" for some test texts with a digit (`B1-normal`;
   `mSensitiveContent=true` in `dumpsys notification --noredact`), never for one without. Such

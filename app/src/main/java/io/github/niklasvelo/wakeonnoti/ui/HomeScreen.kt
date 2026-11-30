@@ -110,8 +110,8 @@ private fun EmptyState(onNew: (Rule) -> Unit) {
             Text("No rules yet", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(4.dp))
             Text(
-                "A rule watches incoming notifications – optionally only from certain apps – for words you choose, " +
-                    "and then rings an alarm or calls a webhook.",
+                "A rule watches incoming notifications – optionally only from certain apps or contacts – for words " +
+                    "you choose, and then rings an alarm or calls a webhook.",
                 style = MaterialTheme.typography.bodyMedium,
             )
             Spacer(Modifier.height(12.dp))
@@ -160,5 +160,10 @@ fun summary(context: Context, rule: Rule): String {
     }
     val skip = if (rule.skipOngoing) ", not ongoing" else ""
     val actions = rule.actions.joinToString(" + ") { RuleEngine.describe(it) }.ifEmpty { "nothing" }
-    return "$apps · $condition$skip → $actions"
+    val from = when {
+        rule.contacts.isEmpty() -> ""
+        rule.contacts.size <= 2 -> " · from " + rule.contacts.joinToString(", ") { it.label }
+        else -> " · from " + rule.contacts.take(2).joinToString(", ") { it.label } + " +${rule.contacts.size - 2}"
+    }
+    return "$apps$from · $condition$skip → $actions"
 }

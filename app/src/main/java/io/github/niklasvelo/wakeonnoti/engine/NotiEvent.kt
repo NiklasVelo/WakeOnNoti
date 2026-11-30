@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Bundle
 import android.service.notification.StatusBarNotification
+import androidx.annotation.RequiresApi
 import io.github.niklasvelo.wakeonnoti.system.Apps
 
 /** The parts of a notification rules look at, flattened to plain text. */
@@ -24,6 +25,10 @@ data class NotiEvent(
     /** Shown by a running foreground service. Not always [ongoing]: Android 15 leaves that flag off
      *  unless the app calls setOngoing, so a music player can be this and not that. */
     val foregroundService: Boolean = false,
+    /** Whom the app says it is about: the caller, a chat's newest sender, its listed people. */
+    val people: List<NotiPerson> = emptyList(),
+    /** Notification.CallStyle's type (Android 12+): 1 incoming, 2 ongoing, 3 screening; 0 = none given. */
+    val callType: Int = 0,
     val time: Long = System.currentTimeMillis(),
 ) {
     val fingerprint get() = listOf(pkg, title, text, stamp.toString()).joinToString("\u0001")
@@ -52,7 +57,8 @@ data class NotiEvent(
             // in an old message re-fires the rule on every new, unrelated message.
             @Suppress("DEPRECATION")
             val messages = ex.getParcelableArray(Notification.EXTRA_MESSAGES)
-            (messages?.lastOrNull() as? Bundle)?.let { m ->
+            val newest = messages?.lastOrNull() as? Bundle
+            newest?.let { m ->
                 m.getCharSequence("text")?.toString()?.trim()?.let { texts.add(0, it) }
                 sender(m)?.let { titles += it }
                 m.getLong("time").takeIf { it > 0 }?.let { stamp = it }
@@ -69,16 +75,46 @@ data class NotiEvent(
                 stamp = stamp,
                 ongoing = sbn.isOngoing,
                 foregroundService = n.flags and Notification.FLAG_FOREGROUND_SERVICE != 0,
+                // never worth losing the notification over: an app may put anything under these keys
+                people = runCatching { people(ex, newest) }.getOrDefault(emptyList()),
+                callType = if (Build.VERSION.SDK_INT >= 31) runCatching { ex.getInt(EXTRA_CALL_TYPE, 0) }.getOrDefault(0) else 0,
             )
         }
 
-        fun sample(context: Context, pkg: String?, keyword: String?) = NotiEvent(
+        fun sample(context: Context, pkg: String?, keyword: String?, title: String? = null) = NotiEvent(
             pkg = pkg ?: context.packageName,
             appName = Apps.label(context, pkg ?: context.packageName),
-            title = "Test notification",
+            title = title?.takeIf { it.isNotBlank() } ?: "Test notification",
             text = keyword?.takeIf { it.isNotBlank() } ?: "This is a test",
             key = "test",
         )
+
+        // Notification.EXTRA_CALL_PERSON / EXTRA_CALL_TYPE, public only from API 31 / 33
+        private const val EXTRA_CALL_PERSON = "android.callPerson"
+        private const val EXTRA_CALL_TYPE = "android.callType"
+
+        /**
+         * A chat's people are everyone in it, so there only the newest message's sender counts -
+         * the same reason older lines stay out of the text. Elsewhere (calls) the listed people
+         * are the ones it is about.
+         */
+        @Suppress("DEPRECATION")
+        private fun people(ex: Bundle, newest: Bundle?): List<NotiPerson> {
+            val out = mutableListOf<NotiPerson>()
+            if (newest != null) {
+                if (Build.VERSION.SDK_INT >= 28) newest.getParcelable<Person>("sender_person")?.let { out += it.toNoti() }
+            } else {
+                if (Build.VERSION.SDK_INT >= 28) {
+                    ex.getParcelableArrayList<Person>(Notification.EXTRA_PEOPLE_LIST)?.forEach { out += it.toNoti() }
+                }
+                ex.getStringArray(Notification.EXTRA_PEOPLE)?.forEach { out += NotiPerson(uri = it.orEmpty()) }
+            }
+            if (Build.VERSION.SDK_INT >= 31) ex.getParcelable<Person>(EXTRA_CALL_PERSON)?.let { out += it.toNoti() }
+            return out.filter { it.name.isNotBlank() || it.uri.isNotBlank() }.distinct()
+        }
+
+        @RequiresApi(28)
+        private fun Person.toNoti() = NotiPerson(name?.toString()?.trim().orEmpty(), uri.orEmpty())
 
         private fun sender(m: Bundle): String? {
             m.getCharSequence("sender")?.let { return it.toString() }

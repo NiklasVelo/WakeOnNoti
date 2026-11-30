@@ -79,6 +79,19 @@ import kotlin.math.roundToInt
 
 private fun lines(text: String) = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
 
+/** What "Test" sends: as if the rule's first app, contact and keyword had posted it. */
+private fun sample(context: Context, r: Rule) =
+    NotiEvent.sample(context, r.apps.firstOrNull(), r.keywords.firstOrNull(), r.contacts.firstOrNull()?.label)
+
+@Composable
+private fun Hint(text: String, error: Boolean = false) {
+    Text(
+        text, style = MaterialTheme.typography.bodySmall,
+        color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 4.dp),
+    )
+}
+
 @Composable
 fun RuleEditor(initial: Rule, isNew: Boolean, onClose: () -> Unit) {
     val context = LocalContext.current
@@ -129,6 +142,25 @@ fun RuleEditor(initial: Rule, isNew: Boolean, onClose: () -> Unit) {
             SectionTitle("When a notification comes from")
             AppChips(rule.apps, "Any app") { rule = rule.copy(apps = it) }
 
+            SectionTitle("and is from")
+            ContactChips(rule.contacts, "Anyone") { rule = rule.copy(contacts = it) }
+            if (rule.contacts.isNotEmpty()) {
+                Hint(
+                    "Only notifications from one of these fire: a call, a chat or an SMS that shows the " +
+                        "contact's name or number in its title, or that names the contact itself (the phone app " +
+                        "does). Picking a contact again adds another of its numbers."
+                )
+                Hint(
+                    "Calls: answering stops the alarm the call started (with phone apps that report it, like " +
+                        "Google's Phone). A call nobody answers fires once more as a missed call – a cooldown of " +
+                        "about 120 seconds makes that one alarm."
+                )
+                if (rule.skipOngoing) {
+                    Hint("Incoming calls are ongoing notifications: with “Skip ongoing” on (below), calls never fire this rule.",
+                        error = true)
+                }
+            }
+
             SectionTitle("and it contains")
             Segmented(
                 listOf("Anywhere", "Title", "Text"),
@@ -150,6 +182,8 @@ fun RuleEditor(initial: Rule, isNew: Boolean, onClose: () -> Unit) {
                     Text(
                         when {
                             badPattern != null -> "Not a valid pattern: $badPattern"
+                            words.isEmpty() && rule.contacts.isNotEmpty() ->
+                                "Empty: every $notification from the chosen contacts fires this rule."
                             words.isEmpty() && rule.apps.isEmpty() -> "Empty and no app chosen: EVERY $notification fires this rule."
                             words.isEmpty() -> "Empty: every $notification from the chosen apps fires this rule."
                             else -> "Title and text are searched; for chats, only the newest message."
@@ -201,7 +235,7 @@ fun RuleEditor(initial: Rule, isNew: Boolean, onClose: () -> Unit) {
             OutlinedButton(
                 onClick = {
                     val r = current()
-                    RuleEngine.fire(context, r, NotiEvent.sample(context, r.apps.firstOrNull(), r.keywords.firstOrNull()), test = true)
+                    RuleEngine.fire(context, r, sample(context, r), test = true)
                     context.toast("Fired “${r.label}” – see the log for results")
                 },
                 modifier = Modifier.fillMaxWidth(),
@@ -393,7 +427,7 @@ private fun WebhookFields(a: RuleAction.Webhook, rule: Rule, onChange: (RuleActi
     TextButton(
         enabled = a.url.startsWith("http"),
         onClick = {
-            Webhook.send(a, rule.label, NotiEvent.sample(context, rule.apps.firstOrNull(), rule.keywords.firstOrNull())) {
+            Webhook.send(a, rule.label, sample(context, rule)) {
                 context.toast("Webhook: $it")
             }
         },

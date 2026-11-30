@@ -16,6 +16,8 @@ data class Rule(
     val enabled: Boolean = true,
     /** Package names; empty = any app. */
     val apps: List<String> = emptyList(),
+    /** Contacts picked from the phone; empty = from anyone. One of them must fit (ContactMatch). */
+    val contacts: List<RuleContact> = emptyList(),
     val field: MatchField = MatchField.ANYWHERE,
     val mode: MatchMode = MatchMode.ANY,
     /** Empty = every notification from [apps] matches. */
@@ -35,6 +37,7 @@ data class Rule(
         .put("name", name)
         .put("enabled", enabled)
         .put("apps", JSONArray(apps))
+        .put("contacts", JSONArray(contacts.map { it.toJson() }))
         .put("field", field.name)
         .put("mode", mode.name)
         .put("keywords", JSONArray(keywords))
@@ -51,6 +54,10 @@ data class Rule(
             name = o.optString("name"),
             enabled = o.optBoolean("enabled", true),
             apps = o.optJSONArray("apps").strings(),
+            // missing before 0.4.0: from anyone, as those rules always were
+            contacts = o.optJSONArray("contacts")?.let { arr ->
+                (0 until arr.length()).mapNotNull { RuleContact.fromJson(arr.optJSONObject(it)) }
+            } ?: emptyList(),
             field = enumOr(o.optString("field"), MatchField.ANYWHERE),
             mode = enumOr(o.optString("mode"), MatchMode.ANY),
             keywords = o.optJSONArray("keywords").strings(),
@@ -63,6 +70,44 @@ data class Rule(
                 (0 until arr.length()).mapNotNull { RuleAction.fromJson(arr.optJSONObject(it)) }
             } ?: emptyList(),
         )
+    }
+}
+
+/**
+ * A contact picked from the phone's contacts, as it was at that moment. WakeOnNoti holds no
+ * contacts permission: the picker lets it read the one entry picked, once. So a contact renamed
+ * later keeps its old [name] here until it is picked again.
+ */
+data class RuleContact(
+    /** The display name, as the phone showed it ("Max Mustermann"). */
+    val name: String,
+    /** The same name the other way round ("Mustermann, Max"), for phones set to show that; "" if none. */
+    val altName: String = "",
+    /** The numbers picked, as stored in the contact; picking the same contact again adds one. */
+    val numbers: List<String> = emptyList(),
+    /** ContactsContract's lookup key; apps that name the contact (the phone app) give it. "" if unknown. */
+    val lookupKey: String = "",
+) {
+    val label get() = name.ifBlank { numbers.firstOrNull().orEmpty() }
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("name", name)
+        .put("altName", altName)
+        .put("numbers", JSONArray(numbers))
+        .put("lookupKey", lookupKey)
+
+    companion object {
+        /** Null for anything that names nobody: such an entry could never fit. */
+        fun fromJson(o: JSONObject?): RuleContact? {
+            if (o == null) return null
+            val c = RuleContact(
+                name = o.optString("name").trim(),
+                altName = o.optString("altName").trim(),
+                numbers = o.optJSONArray("numbers").strings(),
+                lookupKey = o.optString("lookupKey").trim(),
+            )
+            return c.takeIf { it.name.isNotEmpty() || it.numbers.isNotEmpty() || it.lookupKey.isNotEmpty() }
+        }
     }
 }
 

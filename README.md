@@ -21,6 +21,12 @@ with an **Install update** button, and your rules and settings are kept.
 
 - **Rules**, as many as you like, each with its own outcome:
   - **from** – any app, or only the apps you pick
+  - **from contacts** – optionally only notifications from contacts you pick from the phone's
+    own contact list: a call, a chat or an SMS that shows the contact's name or number in its
+    title, or that names the contact itself, as Google's Phone app does for a caller. For
+    example "when Mum calls, ring". Answering the call stops the alarm it started (with phone
+    apps that report the call as answered, such as Google's Phone). A call nobody answers fires
+    once more as a missed call; a cooldown of about 2 minutes makes that one alarm
   - **contains** – any / all of your words, or regular expressions; in the title,
     the text, or anywhere; optionally case-sensitive or whole words only
   - **but not** – words that cancel the match
@@ -41,11 +47,32 @@ with an **Install update** button, and your rules and settings are kept.
   (Google backup, moving to a new phone) carries the same rules and settings; the log stays on
   the old phone. Files from versions before 0.3.0 still import: their settings for AutoAI, an AI
   advisor app in closed beta that WakeOnNoti no longer connects to, are ignored, and a rule's
-  AutoAI action is dropped with a note in the log.
+  AutoAI action is dropped with a note in the log. Files from before 0.4.0 import unchanged (their
+  rules are from anyone). The other way round does not work: a version before 0.4.0 does not know
+  contacts and would fire such a rule for everyone.
 
 For chat apps only the *newest* message is matched, and a notification that is merely
 updated in place (same content) does not fire again – so one "wake up" rings once, not on
 every later message in the same chat.
+
+### Contacts: what matches, and what does not
+
+WakeOnNoti asks for **no contacts permission**. The phone's own contact picker hands over only
+the contact you pick, once, and the rule keeps its name, the number you picked and Android's key
+for it. Pick the same contact again to add another of its numbers. A rule's contact fits when
+the app names the contact as the sender or caller, when a matching number is in the title (however it is
+written: `+49 171 …`, `0171 …`), or when the contact's name is in the title as whole words
+(“Anna” does not match “Annalena”). A name that appears only in the text does not count: in
+somebody else's chat it is not that person writing. When a rule fires, the log says which
+contact matched and how (by contact link, number or name). Limits:
+
+- **Renamed contacts** keep their old name in the rule until you pick them again. Calls still
+  match by the number. A chat showing the new name does not, so pick the contact again after
+  renaming it.
+- **Same or contained names**: a rule for “Max” also fires for “Max Mustermann” or a second
+  contact called Max, because the title only says the name. Pick the contact with its full name.
+- **Apps without the name in the title**: an app that shows the sender only in the text, or
+  under a nickname of its own, cannot be matched by name. Use a keyword rule for those.
 
 ## Installing
 
@@ -121,7 +148,9 @@ the URL are URL-encoded. A failed call is retried once after 5 seconds; the resu
 ## Privacy
 
 Nothing leaves the phone unless one of *your* rules sends it (webhook). The log and the
-settings live in the app's private storage. The only other network request is the update
+settings live in the app's private storage. A contact you pick into a rule (its name, the
+number you picked and Android's key for it) is part of that rule, so it is also in your exports
+and in Android's backup of the rules. WakeOnNoti cannot read any other contact. The only other network request is the update
 check against this repository.
 
 ## Building
