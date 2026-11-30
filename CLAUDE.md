@@ -81,6 +81,29 @@ the policy current at the time, these are from memory:
 - `ui/` - plain screen stack in `MainActivity` (no nav library). `ContactChips` opens the system
   contact picker.
 
+## Dependency locks
+
+Gradle's dependency locking (AutoAI's task #1227): every version the build resolves to stands in a lockfile that is
+committed, and a build that resolves to another one stops. AutoAI's vulnerability watch reads them to tell what the APK
+holds from what only the tests and the build use.
+
+- `app/gradle.lockfile`: `releaseRuntimeClasspath` (what the APK is built from) and the two unit test classpaths
+  (`app/build.gradle`). `buildscript-gradle.lockfile`: the build's own classpath, the plugins and what they bring (root
+  `build.gradle`).
+- **After a new, updated or removed library or plugin**, write them again and read the diff:
+  `.\gradlew :app:dependencies --write-locks` (it writes both files).
+- A stale lock stops `gradlew testDebugUnitTest` already, as the test classpath holds the app's libraries too.
+- **A version taken back is not taken back by `build.gradle` alone:** the lock holds the higher version, and a build that
+  asks for a lower one is satisfied by it. Write the lock again.
+- **A configuration that is not named in `app/build.gradle` is not locked** (a `debugImplementation` or a
+  `releaseImplementation` of its own would need its classpath there).
+- **The wrapper** checks Gradle's own ZIP (`distributionSha256Sum`). A new Gradle goes in with
+  `.\gradlew wrapper --gradle-version <v> --gradle-distribution-sha256-sum <sum from gradle.org/release-checksums>`,
+  run twice, so that the new version writes the JAR and the scripts too.
+- Switched on on 2026-12-01 with no change of what is built: the same modules in the same versions on all four
+  classpaths before and after (81 release, 84 for each unit test run, 146 of the build), and a release APK (debug key,
+  from `clean`) whose 70 entries were byte for byte those of the one built just before.
+
 ## Testing
 
 Unit tests: `gradlew testDebugUnitTest` (`app/src/test`, plain JVM). JUnit 4 and org.json

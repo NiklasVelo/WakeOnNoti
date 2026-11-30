@@ -1,3 +1,13 @@
+// Dependency locking (Gradle's own): every version the build and the app resolve to stands in a lockfile, and a build that
+// resolves to another one stops. This is the build's own classpath, the plugins and what they bring (buildscript-gradle.lockfile);
+// the app's release and test classpaths are in app/build.gradle. After a new or updated library or plugin, write them again
+// (CLAUDE.md, "Dependency locks").
+buildscript {
+    configurations.classpath {
+        resolutionStrategy.activateDependencyLocking()
+    }
+}
+
 plugins {
     id 'com.android.application' version '8.6.1' apply false
     id 'org.jetbrains.kotlin.android' version '2.0.20' apply false
