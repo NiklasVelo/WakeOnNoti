@@ -1,13 +1,13 @@
 {
-    "version":  "0.3.0",
+    "version":  "0.4.0",
     "file":  "WakeOnNoti.apk",
-    "url":  "https://raw.githubusercontent.com/NiklasVelo/WakeOnNoti/952c96591596c274a24610eecdc622f9a00fecb3/release/WakeOnNoti.apk",
+    "url":  "https://raw.githubusercontent.com/NiklasVelo/WakeOnNoti/6a7f94a8c918eefc90603118c1f69e0e0e8e767a/release/WakeOnNoti.apk",
     "urls":  [
-                 "https://raw.githubusercontent.com/NiklasVelo/WakeOnNoti/952c96591596c274a24610eecdc622f9a00fecb3/release/WakeOnNoti.apk",
-                 "https://github.com/NiklasVelo/WakeOnNoti/releases/download/v0.3.0/WakeOnNoti-0.3.0.apk"
+                 "https://raw.githubusercontent.com/NiklasVelo/WakeOnNoti/6a7f94a8c918eefc90603118c1f69e0e0e8e767a/release/WakeOnNoti.apk",
+                 "https://github.com/NiklasVelo/WakeOnNoti/releases/download/v0.4.0/WakeOnNoti-0.4.0.apk"
              ],
-    "sha256":  "36704a60c99228d64baf3bcf8ba9196ff80b6d18b21581a1a59cd494afe11fdf",
+    "sha256":  "1a26290c7383fba223ceff4efe50f227caa6747126c7f4f71b8cb8e21f22c7c3",
     "size":  1251123,
-    "notes":  "WakeOnNoti 0.3.0",
-    "released_at":  "2026-11-06T08:55:43Z"
+    "notes":  "Rules can be limited to contacts picked from your phone (no contacts permission). Answering a call stops the alarm it started.",
+    "released_at":  "2026-11-30T19:08:46Z"
 }
