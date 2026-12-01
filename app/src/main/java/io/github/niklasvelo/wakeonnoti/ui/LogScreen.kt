@@ -1,9 +1,13 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 
 package io.github.niklasvelo.wakeonnoti.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.text.format.DateUtils
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -26,11 +30,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -68,7 +74,7 @@ fun LogScreen(onBack: () -> Unit, onCreateRule: (String) -> Unit) {
             }
             if (shown.isEmpty()) {
                 Text(
-                    if (filter == 1 || entries.isEmpty()) "Nothing yet. Incoming notifications show up here – tap one to build a rule from it."
+                    if (filter == 1 || entries.isEmpty()) "Nothing yet. Incoming notifications show up here – “+ Rule” builds a rule from one."
                     else "Nothing here yet.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp),
@@ -76,8 +82,8 @@ fun LogScreen(onBack: () -> Unit, onCreateRule: (String) -> Unit) {
             }
             LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
                 items(shown) { e ->
-                    val tappable = e.kind == LogKind.NOTIFICATION && e.pkg.isNotBlank()
-                    LogRow(e, if (tappable) ({ onCreateRule(e.pkg) }) else null)
+                    val ruleable = e.kind == LogKind.NOTIFICATION && e.pkg.isNotBlank()
+                    LogRow(e, if (ruleable) ({ onCreateRule(e.pkg) }) else null)
                     HorizontalDivider()
                 }
             }
@@ -85,9 +91,11 @@ fun LogScreen(onBack: () -> Unit, onCreateRule: (String) -> Unit) {
     }
 }
 
+/** Tap shows the whole entry (a call's details are long), a long press copies it. */
 @Composable
-private fun LogRow(e: LogEntry, onClick: (() -> Unit)?) {
+private fun LogRow(e: LogEntry, onCreateRule: (() -> Unit)?) {
     val context = LocalContext.current
+    var expanded by remember { mutableStateOf(false) }
     val color = when (e.kind) {
         LogKind.FIRED -> MaterialTheme.colorScheme.primary
         LogKind.ERROR -> MaterialTheme.colorScheme.error
@@ -99,8 +107,16 @@ private fun LogRow(e: LogEntry, onClick: (() -> Unit)?) {
         LogKind.INFO -> "Info"
         LogKind.ERROR -> "Problem"
     }
+    val time = DateUtils.formatDateTime(
+        context, e.time,
+        DateUtils.FORMAT_SHOW_TIME or (if (DateUtils.isToday(e.time)) 0 else DateUtils.FORMAT_SHOW_DATE),
+    )
     Row(
-        Modifier.fillMaxWidth().let { if (onClick != null) it.clickable(onClick = onClick) else it }
+        Modifier.fillMaxWidth()
+            .combinedClickable(
+                onClick = { expanded = !expanded },
+                onLongClick = { copy(context, listOf("$kind · $time", e.title, e.text, e.pkg).filter { it.isNotBlank() }.joinToString("\n")) },
+            )
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -109,22 +125,25 @@ private fun LogRow(e: LogEntry, onClick: (() -> Unit)?) {
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(
-                "$kind · " + DateUtils.formatDateTime(
-                    context, e.time,
-                    DateUtils.FORMAT_SHOW_TIME or (if (DateUtils.isToday(e.time)) 0 else DateUtils.FORMAT_SHOW_DATE),
-                ),
-                style = MaterialTheme.typography.labelSmall, color = color,
-            )
-            Text(e.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text("$kind · $time", style = MaterialTheme.typography.labelSmall, color = color)
+            Text(e.title, style = MaterialTheme.typography.bodyMedium, maxLines = if (expanded) Int.MAX_VALUE else 2,
+                overflow = TextOverflow.Ellipsis)
             if (e.text.isNotBlank()) {
-                Text(e.text, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(e.text, style = MaterialTheme.typography.bodySmall, maxLines = if (expanded) Int.MAX_VALUE else 3,
+                    overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (expanded && e.pkg.isNotBlank()) {
+                Text(e.pkg, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        if (onClick != null) {
-            Text("+ Rule", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 8.dp))
+        if (onCreateRule != null) {
+            TextButton(onClick = onCreateRule) { Text("+ Rule", style = MaterialTheme.typography.labelMedium) }
         }
     }
+}
+
+private fun copy(context: Context, text: String) {
+    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+    clipboard.setPrimaryClip(ClipData.newPlainText("WakeOnNoti log", text))
+    context.toast("Copied")
 }

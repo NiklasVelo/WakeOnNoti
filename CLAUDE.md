@@ -65,9 +65,12 @@ the policy current at the time, these are from memory:
   `Store.kt` (filesDir/config.json, AtomicFile, single writer thread),
   `AutoAiLeftovers.kt` (what 0.2.9 and older left behind, no Android in it, unit-tested),
   `EventLog.kt` (filesDir/log.json, newest first, 200 entries).
-- `engine/` - `NotiEvent` (flattens a notification to title/text, plus its people and call type),
-  `Matcher`, `ContactMatch` (the rule's contacts: link, number, name; no Android, unit-tested),
-  `RuleEngine` (dedupe, cooldown, dispatch, stops an alarm when its call is answered).
+- `engine/` - `NotiEvent` (flattens a notification to title/text, plus its people and call signals;
+  `ringing` decides whether a call is the caller calling, `callDetails()` is the call's log text),
+  `Matcher` (`whyNot` says why a rule does not fit, for the log), `ContactMatch` (the rule's contacts
+  and typed numbers/prefixes: link, number, prefix, name; no Android, unit-tested), `CallTracker` (once
+  per call, ringing -> answered; no Android, unit-tested), `RuleEngine` (dedupe, cooldown, dispatch,
+  stops an alarm when its call is answered, logs a call's details and every rule's verdict).
 - `system/` - `NotiListener` (the NotificationListenerService; `isLive()` is the real
   binding check), `ListenerDoctor` (self-check every 2 min + on resume/boot/job, repair
   ladder, outage notification, the status the UI shows), `Health` (permission checks,
@@ -254,22 +257,51 @@ device has polled once. Nothing touches the live instance, its memory or the rea
   <number>`): CallStyle with `android.callType` 1 (incoming) that turns into 2 (ongoing, text "Ongoing
   call") **under the same key** when answered, `android.callPerson` + `people.list` with the contact's
   lookup URI ("by contact link"), flags ONGOING|FOREGROUND_SERVICE (so "Skip ongoing" silences calls,
-  the editor warns), a full-screen intent while ringing. Hence: an ongoing call never matches a
-  contact, and the ongoing update stops the alarm that its ringing started (`AlarmInfo.key`); hanging
-  up does not (the person may still be asleep). A missed call is a new notification per call (tag
+  the editor warns), a full-screen intent while ringing. Hanging up does not stop an alarm (the person
+  may still be asleep). A missed call is a new notification per call (tag
   `MissedCall_content://call_log/calls/<n>`, category missed_call, title = name or number) and fires
   again; the editor suggests a cooldown. A number the phone app did not resolve (national format on an
   emulator set to US) is the title, matched by number. Renaming a contact that lives only on the phone
   changes its lookup key (the `0r<id>-<name>` part), so the link stops matching; the number still did.
-  A second call within 30 s of the first reads the same and is taken for a repeat (the dedupe window).
-  Samsung's phone app (One UI) and WhatsApp calls are not verified: the log line "Contact: X (by
-  link|number|name)" shows what a phone gives. Test contacts: `content insert --uri
+  Test contacts: `content insert --uri
   content://com.android.contacts/raw_contacts --bind account_type:n: --bind account_name:n:`, then data
   rows with `mimetype:s:vnd.android.cursor.item/name` / `phone_v2`.
+- **Calls (0.4.1): ringing or not, once per call.** 0.4.0 took any CallStyle "ongoing" (callType 2)
+  for an answered call: it never matched a contact, and every such update stopped the alarm of its
+  key. Samsung's in-call app (`com.samsung.android.incallui`, not the dialer) is said to post even a
+  ringing call that way (web: a small GitHub project, One UI 9; Gadgetbridge for One UI 3-4: category
+  call + ongoing) - the likely reason contact rules never fired on the owner's A17 (2026-12-01, report
+  of #1237; not seen on a Samsung ourselves). `NotiEvent.ringing` now: ringing whatever else with
+  callType 1/3, an answer button (`android.answerIntent`) or a full-screen intent; not ringing with the
+  phone in a call (`AudioManager.getMode()` MODE_IN_CALL/IN_COMMUNICATION, no permission) or a timer
+  (`android.showChronometer`), and without CallStyle on a channel named ongoing/outgoing; callType 2
+  with none of that is ringing. Measured on the emulator (2026-12-01, `dumpsys audio` and the app's
+  own log): MODE_RINGTONE while ringing, MODE_NORMAL while ringing on a silent phone (so "ringtone"
+  is no test), MODE_IN_CALL once answered and from the first second of dialling out, already at
+  the outgoing call's first post. Google's Phone calling out posts first **without** CallStyle on
+  `phone_ongoing_call` (0.4.0 fired a contact rule on it, and the next update stopped the alarm),
+  then "ongoing" "Dialing". Its ringing call often posts first with the number, then with the name
+  (contact lookup) under the same key. `CallTracker`: a rule fires once per call key until the
+  notification is removed; "answered" is a key seen ringing that is now not ringing. Calls skip the
+  30 s cross-key dedupe (two calls in a row read alike, the more so when hidden, see below). A group
+  summary of category call is not dropped. Every call (and missed call) logs its signals, its people
+  and each rule's verdict ("fires", "another app", "an answered or outgoing call", "fired for this
+  call already", ...): the way to learn what Samsung or WhatsApp really send. Typed numbers are
+  `RuleContact`s with no name; a trailing `*` makes a prefix (`ContactMatch.startsWith`: country code
+  split by the E.164 one/two/three-digit table, leading zeros of the national part dropped, a missing
+  country code fits any). 0.4.0 reads them: whole numbers match there too, prefixes never.
+  For calls and missed calls the text counts for names and numbers too (some phone apps put the caller
+  there); for chats still only the title.
 - **Android can hide a notification's text from a listener.** On API 35 the listener got
   "Sensitive notification content hidden" for some test texts with a digit (`B1-normal`;
   `mSensitiveContent=true` in `dumpsys notification --noredact`), never for one without. Such
   notifications all read alike: keywords cannot match them, and the dedupe takes a second one
-  within 30 s for a repeat. Keep digits out of test texts.
+  within 30 s for a repeat. Keep digits out of test texts. **Callers' numbers too** (2026-12-01): the
+  ringing and missed-call notifications of unknown numbers (`(650) 555-0199`, `(415) 555-0123`) mostly
+  reached the listener as title "Phone" + that text, with no people and no answer button (callType and
+  the full-screen intent stayed); a saved contact's post with the name did not. So a typed number or
+  prefix cannot match such a call. `Ranking.hasSensitiveContent()` is not public in API 35; the log
+  shows the text. Only a system or role permission gets the real content: a CallScreeningService (call
+  screening role) would see unknown callers' numbers - not built.
 - **local.properties needs escaped backslashes** (`sdk.dir=D\:\\Android\\sdk`);
   an unescaped path fails with a German "Syntax für den Dateinamen" IOException.

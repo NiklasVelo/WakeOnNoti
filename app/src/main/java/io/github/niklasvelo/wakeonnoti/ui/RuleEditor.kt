@@ -79,7 +79,7 @@ import kotlin.math.roundToInt
 
 private fun lines(text: String) = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
 
-/** What "Test" sends: as if the rule's first app, contact and keyword had posted it. */
+/** What "Test" sends: as if the rule's first app, contact (or number) and keyword had posted it. */
 private fun sample(context: Context, r: Rule) =
     NotiEvent.sample(context, r.apps.firstOrNull(), r.keywords.firstOrNull(), r.contacts.firstOrNull()?.label)
 
@@ -147,13 +147,22 @@ fun RuleEditor(initial: Rule, isNew: Boolean, onClose: () -> Unit) {
             if (rule.contacts.isNotEmpty()) {
                 Hint(
                     "Only notifications from one of these fire: a call, a chat or an SMS that shows the " +
-                        "contact's name or number in its title, or that names the contact itself (the phone app " +
-                        "does). Picking a contact again adds another of its numbers."
+                        "contact's name or the number in its title (a call: also in its text), or that names the " +
+                        "contact itself (the phone app does). Picking a contact again adds another of its numbers."
                 )
+                if (rule.contacts.any { it.isNumberOnly }) {
+                    Hint(
+                        "A number or area code fits only where the notification shows a number: callers and " +
+                            "senders not saved in your contacts. A saved contact mostly shows up by name – pick it. " +
+                            "Android 15+ may hide an unknown caller's number from apps like this one; the log then " +
+                            "shows “Sensitive notification content hidden”."
+                    )
+                }
                 Hint(
-                    "Calls: answering stops the alarm the call started (with phone apps that report it, like " +
-                        "Google's Phone). A call nobody answers fires once more as a missed call – a cooldown of " +
-                        "about 120 seconds makes that one alarm."
+                    "Calls: a ringing call fires once, however often the phone app updates it. Answering stops the " +
+                        "alarm it started (with phone apps that report it, like Google's Phone). A call nobody " +
+                        "answers fires once more as a missed call – a cooldown of about 120 seconds makes that one alarm. " +
+                        "The log shows what each call notification carried and what every rule made of it."
                 )
                 if (rule.skipOngoing) {
                     Hint("Incoming calls are ongoing notifications: with “Skip ongoing” on (below), calls never fire this rule.",

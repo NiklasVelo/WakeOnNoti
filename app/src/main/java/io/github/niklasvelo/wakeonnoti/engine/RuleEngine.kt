@@ -19,6 +19,7 @@ object RuleEngine {
     }
     private val recent = LinkedHashMap<String, Long>()
     private val lastFired = HashMap<String, Long>()
+    private val calls = CallTracker()
 
     /** The notifications already showing when the listener connects: a re-post of one is not news. */
     @Synchronized
@@ -30,6 +31,7 @@ object RuleEngine {
     @Synchronized
     fun forget(key: String) {
         lastByKey.remove(key)
+        calls.forget(key)
     }
 
     @Synchronized
@@ -38,6 +40,9 @@ object RuleEngine {
         // apps update a showing notification on every small change (sorting, progress,
         // read state, a fresh timestamp); only a change in what it says is news
         if (lastByKey.put(e.key, fp) == fp) return false
+        // a call is no copy of another one: someone calling twice in a row reads the same, all the
+        // more when Android hides the number, and the first call's notification is gone by then
+        if (e.isCall) return true
         recent.entries.removeAll { e.time - it.value > DUPLICATE_WINDOW_MS }
         if (recent.containsKey(fp)) return false
         recent[fp] = e.time
@@ -55,19 +60,38 @@ object RuleEngine {
     fun onNotification(context: Context, e: NotiEvent) {
         answered(context, e)
         if (!isNew(e)) return
+        val verdicts = Store.rules.map { it to verdict(it, e) }
         if (Store.settings.logNotifications) {
-            EventLog.add(LogKind.NOTIFICATION, listOf(e.appName, e.title).filter { it.isNotBlank() }.joinToString(": "), e.text, e.pkg)
+            // a call also says what it carried and what each rule made of it: no other way to see
+            // what a phone app (Samsung's, WhatsApp) really sends, and why a rule did not fire
+            val details = if (e.isCall || e.isMissedCall) {
+                "\n\n" + e.callDetails() + verdicts.joinToString("") { (r, why) -> "\n“${r.label}”: ${why ?: "fires"}" }
+            } else ""
+            EventLog.add(LogKind.NOTIFICATION, listOf(e.appName, e.title).filter { it.isNotBlank() }.joinToString(": "), e.text + details, e.pkg)
         }
-        Store.rules.filter { it.enabled && Matcher.matches(it, e) && cooledDown(it, e.time) }.forEach { fire(context, it, e) }
+        verdicts.filter { it.second == null }.forEach { (rule, _) ->
+            calls.fired(rule.id, e)
+            fire(context, rule, e)
+        }
+    }
+
+    /** Null when [rule] fires for [e] (and then counts it for the cooldown), else why not. */
+    private fun verdict(rule: Rule, e: NotiEvent): String? {
+        if (!rule.enabled) return "off"
+        Matcher.whyNot(rule, e)?.let { return it }
+        if (calls.firedBefore(rule.id, e)) return "fired for this call already"
+        if (!cooledDown(rule, e.time)) return "cooldown"
+        return null
     }
 
     /**
      * A call that rang an alarm was answered: whoever answered is awake, and the alarm would
-     * otherwise go on beside the call. Only phone apps that mark the call answered (Android 12+
-     * CallStyle, e.g. Google's Phone) and keep its notification under the same key.
+     * otherwise go on beside the call. Only phone apps that keep the call's notification under one
+     * key while it turns from ringing to not ([NotiEvent.ringing]: the phone now in a call, a timer,
+     * CallStyle "ongoing" without answer button or full-screen intent), as Google's Phone does.
      */
     private fun answered(context: Context, e: NotiEvent) {
-        if (e.callType != ContactMatch.CALL_ONGOING || e.key.isEmpty()) return
+        if (!calls.answered(e)) return
         val ringing = AlarmService.current.value ?: return
         if (ringing.key != e.key) return
         AlarmService.stop(context)

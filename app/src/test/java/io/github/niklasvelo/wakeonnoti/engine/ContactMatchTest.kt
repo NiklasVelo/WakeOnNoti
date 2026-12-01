@@ -164,7 +164,11 @@ class ContactMatchTest {
     @Test
     fun `an answered call is not the contact calling`() {
         assertNotNull(ContactMatch.match(max, event("Max Mustermann", callType = 1)))
-        assertNull(ContactMatch.match(max, event("Max Mustermann", "Ongoing call", callType = ContactMatch.CALL_ONGOING)))
+        val answered = event("Max Mustermann", "Ongoing call", callType = NotiEvent.CALL_ONGOING)
+        assertNull(ContactMatch.match(max, answered.copy(audioMode = NotiEvent.MODE_IN_CALL)))
+        assertNull(ContactMatch.match(max, answered.copy(chronometer = true)))
+        // 0.4.0 took any "ongoing" CallStyle for answered; Samsung is said to ring that way (0.4.1)
+        assertNotNull(ContactMatch.match(max, answered.copy(text = "Incoming call", audioMode = 0)))
     }
 
     // ---------------------------------------------------------------- picking --

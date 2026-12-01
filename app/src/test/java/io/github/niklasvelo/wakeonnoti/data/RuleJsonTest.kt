@@ -101,6 +101,33 @@ class RuleJsonTest {
         assertEquals(listOf(RuleContact(name = "Erika", numbers = listOf("1"))), Rule.fromJson(o).contacts)
     }
 
+    // -------------------------------------------------------- typed numbers (0.4.1) --
+
+    @Test
+    fun `typed numbers and prefixes survive a save and an export, in the shape 0_4_0 reads`() {
+        val rule = Rule(name = "Berlin", contacts = listOf(
+            max, RuleContact(name = "", numbers = listOf("+49 30*")), RuleContact(name = "", numbers = listOf("0171 1234567")),
+        ))
+        val json = Config(rules = listOf(rule)).toJson()
+        assertEquals(rule, Config.fromJson(JSONObject(json.toString())).rules.single())
+        // no new field: an entry with a number and no name, which 0.4.0 already keeps
+        val prefix = json.getJSONArray("rules").getJSONObject(0).getJSONArray("contacts").getJSONObject(1)
+        assertEquals("", prefix.getString("name"))
+        assertEquals("+49 30*", prefix.getJSONArray("numbers").getString(0))
+    }
+
+    @Test
+    fun `a 0_4_0 rule with picked contacts loads unchanged`() {
+        val o = JSONObject(
+            """{"id": "r", "name": "Max", "contacts": [{"name": "Max Mustermann", "altName": "Mustermann, Max",
+               "numbers": ["+49 171 1234567"], "lookupKey": "0r12-A"}], "skipOngoing": false, "actions": []}"""
+        )
+        val rule = Rule.fromJson(o)
+        assertEquals(listOf(RuleContact("Max Mustermann", "Mustermann, Max", listOf("+49 171 1234567"), "0r12-A")), rule.contacts)
+        assertFalse(rule.contacts.single().isNumberOnly)
+        assertFalse(rule.skipOngoing)
+    }
+
     @Test
     fun `a rule without contacts writes an empty list, the format stays 1`() {
         val json = Config(rules = listOf(Rule())).toJson()

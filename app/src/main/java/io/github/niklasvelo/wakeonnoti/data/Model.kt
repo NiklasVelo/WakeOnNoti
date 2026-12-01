@@ -16,7 +16,7 @@ data class Rule(
     val enabled: Boolean = true,
     /** Package names; empty = any app. */
     val apps: List<String> = emptyList(),
-    /** Contacts picked from the phone; empty = from anyone. One of them must fit (ContactMatch). */
+    /** Contacts picked from the phone, and numbers typed in; empty = from anyone. One of them must fit (ContactMatch). */
     val contacts: List<RuleContact> = emptyList(),
     val field: MatchField = MatchField.ANYWHERE,
     val mode: MatchMode = MatchMode.ANY,
@@ -77,6 +77,10 @@ data class Rule(
  * A contact picked from the phone's contacts, as it was at that moment. WakeOnNoti holds no
  * contacts permission: the picker lets it read the one entry picked, once. So a contact renamed
  * later keeps its old [name] here until it is picked again.
+ *
+ * A number typed in (0.4.1) is an entry with no name and that one number; ending in "*" it is a
+ * prefix, an area or country code ([isNumberPrefix]). 0.4.0 reads such an entry too: a whole
+ * number matches there as well, a prefix never does.
  */
 data class RuleContact(
     /** The display name, as the phone showed it ("Max Mustermann"). */
@@ -88,7 +92,10 @@ data class RuleContact(
     /** ContactsContract's lookup key; apps that name the contact (the phone app) give it. "" if unknown. */
     val lookupKey: String = "",
 ) {
-    val label get() = name.ifBlank { numbers.firstOrNull().orEmpty() }
+    val label get() = name.ifBlank { numbers.firstOrNull()?.let(::numberLabel).orEmpty() }
+
+    /** Typed in, not picked: a number or a prefix and nothing else. */
+    val isNumberOnly get() = name.isEmpty() && lookupKey.isEmpty()
 
     fun toJson(): JSONObject = JSONObject()
         .put("name", name)
@@ -110,6 +117,13 @@ data class RuleContact(
         }
     }
 }
+
+/** A typed number that stands for every number starting with it: "+49 30*", "0171*". */
+fun isNumberPrefix(number: String) = number.trimEnd().endsWith("*")
+
+/** How a typed number reads: a prefix as "030…". */
+fun numberLabel(number: String) =
+    if (isNumberPrefix(number)) number.trimEnd().trimEnd('*').trimEnd() + "…" else number
 
 sealed class RuleAction {
     abstract fun toJson(): JSONObject

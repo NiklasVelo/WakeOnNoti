@@ -8,22 +8,28 @@ import io.github.niklasvelo.wakeonnoti.data.RuleContact
 val Rule.label get() = name.ifBlank { "Unnamed rule" }
 
 object Matcher {
-    fun matches(rule: Rule, e: NotiEvent): Boolean {
-        if (rule.skipOngoing && (e.ongoing || e.foregroundService)) return false
-        if (rule.apps.isNotEmpty() && e.pkg !in rule.apps) return false
-        if (rule.contacts.isNotEmpty() && contact(rule, e) == null) return false
+    fun matches(rule: Rule, e: NotiEvent): Boolean = whyNot(rule, e) == null
+
+    /** Why [rule] does not fit [e], in a few words for the log; null when it fits. */
+    fun whyNot(rule: Rule, e: NotiEvent): String? {
+        if (rule.skipOngoing && (e.ongoing || e.foregroundService)) return "skips ongoing notifications"
+        if (rule.apps.isNotEmpty() && e.pkg !in rule.apps) return "another app"
+        if (rule.contacts.isNotEmpty() && contact(rule, e) == null) {
+            return if (e.callConnected) "an answered or outgoing call" else "not from its contacts or numbers"
+        }
         val hay = when (rule.field) {
             MatchField.TITLE -> e.title
             MatchField.TEXT -> e.text
             MatchField.ANYWHERE -> e.title + "\n" + e.text
         }
-        if (rule.excludes.any { contains(rule, hay, it) }) return false
-        return when (rule.mode) {
+        rule.excludes.firstOrNull { contains(rule, hay, it) }?.let { return "contains “$it”" }
+        val fits = when (rule.mode) {
             MatchMode.ANY -> rule.keywords.isEmpty() || rule.keywords.any { contains(rule, hay, it) }
             MatchMode.ALL -> rule.keywords.all { contains(rule, hay, it) }
             MatchMode.REGEX -> rule.keywords.isEmpty() ||
                 rule.keywords.any { pattern(rule, it)?.containsMatchIn(hay) == true }
         }
+        return if (fits) null else "its words are not in it"
     }
 
     /** The first of the rule's contacts that [e] is from, and how that showed; null if none. */

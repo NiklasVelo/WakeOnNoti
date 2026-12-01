@@ -21,12 +21,15 @@ with an **Install update** button, and your rules and settings are kept.
 
 - **Rules**, as many as you like, each with its own outcome:
   - **from** – any app, or only the apps you pick
-  - **from contacts** – optionally only notifications from contacts you pick from the phone's
-    own contact list: a call, a chat or an SMS that shows the contact's name or number in its
-    title, or that names the contact itself, as Google's Phone app does for a caller. For
-    example "when Mum calls, ring". Answering the call stops the alarm it started (with phone
-    apps that report the call as answered, such as Google's Phone). A call nobody answers fires
-    once more as a missed call; a cooldown of about 2 minutes makes that one alarm
+  - **from contacts or numbers** – optionally only notifications from contacts you pick from the
+    phone's own contact list, or from numbers you type in: a whole number, or a prefix such as an
+    area or country code (`030`, `+49 30`, `+43`) for callers who are not in your contacts. A call,
+    a chat or an SMS fits when it shows the contact's name or the number in its title (a call: also
+    in its text), or names the contact itself, as Google's Phone app does for a caller. For
+    example "when Mum calls, ring". A ringing call fires once, however often the phone app updates
+    its notification; answering stops the alarm it started; a call this phone makes never fires a
+    contact. A call nobody answers fires once more as a missed call; a cooldown of about 2 minutes
+    makes that one alarm
   - **contains** – any / all of your words, or regular expressions; in the title,
     the text, or anywhere; optionally case-sensitive or whole words only
   - **but not** – words that cancel the match
@@ -42,14 +45,16 @@ with an **Install update** button, and your rules and settings are kept.
   - **Webhook** – GET/POST/PUT to any URL with your own headers and body;
     `{rule} {app} {package} {title} {text} {time}` are filled in
 - **Log** – every incoming notification (kept only on the phone) and every rule that
-  fired. Tap a notification to build a rule from it.
+  fired. A call also lists what its notification carried and what each rule made of it. Tap an
+  entry to see all of it, long-press to copy it, *+ Rule* builds a rule from a notification.
 - **Backup** – export / import all rules and settings as a JSON file. Android's own backup
   (Google backup, moving to a new phone) carries the same rules and settings; the log stays on
   the old phone. Files from versions before 0.3.0 still import: their settings for AutoAI, an AI
   advisor app in closed beta that WakeOnNoti no longer connects to, are ignored, and a rule's
   AutoAI action is dropped with a note in the log. Files from before 0.4.0 import unchanged (their
   rules are from anyone). The other way round does not work: a version before 0.4.0 does not know
-  contacts and would fire such a rule for everyone.
+  contacts and would fire such a rule for everyone; 0.4.0 knows typed whole numbers, but a prefix
+  never fits there.
 
 For chat apps only the *newest* message is matched, and a notification that is merely
 updated in place (same content) does not fire again – so one "wake up" rings once, not on
@@ -73,6 +78,28 @@ contact matched and how (by contact link, number or name). Limits:
   contact called Max, because the title only says the name. Pick the contact with its full name.
 - **Apps without the name in the title**: an app that shows the sender only in the text, or
   under a nickname of its own, cannot be matched by name. Use a keyword rule for those.
+
+**Typed numbers and prefixes** (*+ Number*) are compared however they are written: spaces,
+dashes, brackets, `+49`, `0049` and a leading `0` do not matter, so `+49 30` fits `030 1234567`
+and `+49 30 1234567`. A prefix with a country code also fits numbers shown without one (calls
+from within the country). Limits:
+
+- **Saved contacts usually show only their name**, so a number or prefix cannot see them; pick
+  the contact instead. (Some phone apps show the number for a moment before the name: then a
+  prefix can fire for a saved contact too.)
+- **Android 15 and later can hide a caller's number from WakeOnNoti.** Android takes some
+  numbers for one-time codes and gives apps like this one only "Sensitive notification content
+  hidden" (seen on the emulator for most unknown numbers). The log shows when that happened;
+  such a call fires rules without a contact or number, but no prefix can match it.
+
+### Calls
+
+A call counts as *ringing* when its notification says so (Android's call style "incoming", an
+answer button, or a full-screen screen for the lock screen), or when the phone is not in a
+call yet; it counts as answered or outgoing once the phone is in a call (read from the audio
+mode, no permission needed), or shows a call timer. Only a ringing call fires a contact or
+number. Every call notification writes its details to the log – open it after a test call to see
+why a rule fired or did not.
 
 ## Installing
 
@@ -117,7 +144,11 @@ Open the **Log** (list icon). No *Notification* entry means Android never delive
 WakeOnNoti: use *Settings → Repair notification listener*, check battery optimization, and
 consider turning on the **keep-alive service** (a silent permanent notification that stops
 Android from killing the app). A *Notification* entry without a *Rule fired* line means the
-rule did not match – compare its text with your keywords.
+rule did not match – compare its text with your keywords. For a call the entry itself says, rule
+by rule, why it did not fire (tap it to see all of it). No entry at all for a call: check that
+WakeOnNoti may receive *real-time* notifications: Android 12+ lets you limit the notification
+types an app with notification access gets (on stock Android *Settings → Notifications → Device &
+app notifications → WakeOnNoti*), and a ringing call is one of those.
 
 The home screen always says whether the listener is connected ("Listening since …"). Under
 the hood WakeOnNoti checks the connection with Android every 2 minutes, on every app start

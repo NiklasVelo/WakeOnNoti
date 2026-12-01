@@ -38,8 +38,10 @@ class NotiListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         try {
             if (sbn.packageName == packageName) return  // our own alarm/status notifications
-            // the bundle summary ("3 new messages") repeats its children, which arrive on their own
-            if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+            // the bundle summary ("3 new messages") repeats its children, which arrive on their own.
+            // A call is no bundle: should a phone app flag its call notification so, it still counts.
+            if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0 &&
+                sbn.notification.category != Notification.CATEGORY_CALL) return
             Health.markNotification()
             RuleEngine.onNotification(this, NotiEvent.from(this, sbn))
         } catch (e: Exception) {

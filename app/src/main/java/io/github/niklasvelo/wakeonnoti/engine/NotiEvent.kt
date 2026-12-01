@@ -3,6 +3,7 @@ package io.github.niklasvelo.wakeonnoti.engine
 import android.app.Notification
 import android.app.Person
 import android.content.Context
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.service.notification.StatusBarNotification
@@ -29,9 +30,97 @@ data class NotiEvent(
     val people: List<NotiPerson> = emptyList(),
     /** Notification.CallStyle's type (Android 12+): 1 incoming, 2 ongoing, 3 screening; 0 = none given. */
     val callType: Int = 0,
+    /** Notification.category: "call" for a call in progress (ringing, answered, dialing), "missed_call", ... */
+    val category: String = "",
+    val channel: String = "",
+    /** Has a full-screen intent: what a ringing call uses to come up over the lock screen. */
+    val fullScreen: Boolean = false,
+    /** Has CallStyle's answer button (android.answerIntent): a call that can still be answered. */
+    val answerable: Boolean = false,
+    /** Shows a running timer (android.showChronometer), as an answered call does. */
+    val chronometer: Boolean = false,
+    val groupSummary: Boolean = false,
+    /**
+     * AudioManager's mode when the notification came: MODE_IN_CALL (2) / MODE_IN_COMMUNICATION (3)
+     * once a call is answered or being dialled; a ringing call leaves it at MODE_RINGTONE (1), or at
+     * MODE_NORMAL (0) when the ringer is silent. -1 = not read. Needs no permission.
+     */
+    val audioMode: Int = -1,
     val time: Long = System.currentTimeMillis(),
 ) {
     val fingerprint get() = listOf(pkg, title, text, stamp.toString()).joinToString("\u0001")
+
+    /** A call in progress, ringing or not: the phone app's (or WhatsApp's) call notification. */
+    val isCall get() = category == CATEGORY_CALL || callType != 0
+
+    val isMissedCall get() = category == CATEGORY_MISSED_CALL
+
+    /** The phone is in a call already (answered, or dialling out), by [audioMode]. */
+    val inCall get() = audioMode == MODE_IN_CALL || audioMode == MODE_IN_COMMUNICATION
+
+    /**
+     * Someone is calling this phone. Ringing, whatever else: CallStyle "incoming" or "screening",
+     * an answer button, or a full-screen intent (what a ringing call uses to come up over the lock
+     * screen). Not ringing: the phone already in a call, a running timer, or, without CallStyle, a
+     * channel for ongoing calls. CallStyle "ongoing" with none of that is ringing.
+     *
+     * Google's Phone (emulator, API 35): ringing is "incoming" with an answer button and a
+     * full-screen intent on phone_incoming_call; answered is the same notification turned "ongoing"
+     * with a timer; calling out first posts no CallStyle on phone_ongoing_call, then "ongoing" - the
+     * audio mode is MODE_IN_CALL from the first second of dialling. Samsung is said to post even a
+     * ringing call as "ongoing": that is what the audio mode tells apart, as before the call is
+     * answered the phone is not in a call, ringer silent or not.
+     */
+    val ringing: Boolean get() = isCall && when {
+        callType == CALL_INCOMING || callType == CALL_SCREENING || answerable || fullScreen -> true
+        inCall || chronometer -> false
+        callType == CALL_ONGOING -> true
+        else -> !ONGOING_CHANNEL.containsMatchIn(channel)
+    }
+
+    /** A call that is answered, or one this phone is making: not the caller calling. */
+    val callConnected get() = isCall && !ringing
+
+    /**
+     * What a call notification says about itself, for the log: the one place that shows what a
+     * phone (Samsung's in-call app, WhatsApp, ...) really sends, and so why a rule did not fire.
+     */
+    fun callDetails(): String {
+        val state = when {
+            !isCall -> if (isMissedCall) "missed call" else "not a call"
+            callConnected -> "answered or outgoing"
+            else -> "ringing"
+        }
+        val style = when (callType) {
+            0 -> "no CallStyle"
+            CALL_INCOMING -> "CallStyle incoming"
+            CALL_ONGOING -> "CallStyle ongoing"
+            CALL_SCREENING -> "CallStyle screening"
+            else -> "CallStyle $callType"
+        }
+        val signals = listOfNotNull(
+            "Call: $state", style,
+            "answer button".takeIf { answerable }, "full-screen".takeIf { fullScreen }, "timer".takeIf { chronometer },
+            "ongoing".takeIf { ongoing }, "foreground service".takeIf { foregroundService },
+            "group summary".takeIf { groupSummary },
+            "category ${category.ifEmpty { "none" }}", "channel ${channel.ifEmpty { "none" }}",
+            when (audioMode) {
+                -1 -> null
+                MODE_IN_CALL, MODE_IN_COMMUNICATION -> "phone in a call"
+                MODE_RINGTONE -> "phone ringing"
+                else -> "phone not in a call (audio mode $audioMode)"
+            },
+        )
+        val persons = people.map { p ->
+            val uri = when {
+                p.uri.isEmpty() -> null
+                ContactMatch.lookupKeyOf(p.uri) != null -> "contact link"
+                else -> p.uri
+            }
+            listOfNotNull(p.name.ifEmpty { null }, uri?.let { "($it)" }).joinToString(" ")
+        }
+        return signals.joinToString(" · ") + "\nPeople: " + persons.ifEmpty { listOf("none") }.joinToString("; ")
+    }
 
     companion object {
         fun from(context: Context, sbn: StatusBarNotification): NotiEvent {
@@ -65,6 +154,7 @@ data class NotiEvent(
             }
             ex.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.lastOrNull()?.let { texts += it.toString().trim() }
             if (texts.all { it.isEmpty() }) n.tickerText?.let { texts += it.toString().trim() }
+            val callType = if (Build.VERSION.SDK_INT >= 31) runCatching { ex.getInt(EXTRA_CALL_TYPE, 0) }.getOrDefault(0) else 0
 
             return NotiEvent(
                 pkg = sbn.packageName,
@@ -77,7 +167,17 @@ data class NotiEvent(
                 foregroundService = n.flags and Notification.FLAG_FOREGROUND_SERVICE != 0,
                 // never worth losing the notification over: an app may put anything under these keys
                 people = runCatching { people(ex, newest) }.getOrDefault(emptyList()),
-                callType = if (Build.VERSION.SDK_INT >= 31) runCatching { ex.getInt(EXTRA_CALL_TYPE, 0) }.getOrDefault(0) else 0,
+                callType = callType,
+                category = n.category.orEmpty(),
+                channel = n.channelId.orEmpty(),
+                fullScreen = n.fullScreenIntent != null,
+                answerable = ex.containsKey(EXTRA_ANSWER_INTENT),
+                chronometer = ex.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false),
+                groupSummary = n.flags and Notification.FLAG_GROUP_SUMMARY != 0,
+                // only a call asks: is the phone in one already (ringing or not)
+                audioMode = if (n.category == Notification.CATEGORY_CALL || callType != 0) {
+                    runCatching { context.getSystemService(AudioManager::class.java)?.mode }.getOrNull() ?: -1
+                } else -1,
             )
         }
 
@@ -89,9 +189,26 @@ data class NotiEvent(
             key = "test",
         )
 
-        // Notification.EXTRA_CALL_PERSON / EXTRA_CALL_TYPE, public only from API 31 / 33
+        // Notification.EXTRA_CALL_PERSON / EXTRA_CALL_TYPE / EXTRA_ANSWER_INTENT, public only from API 31 / 33
         private const val EXTRA_CALL_PERSON = "android.callPerson"
         private const val EXTRA_CALL_TYPE = "android.callType"
+        private const val EXTRA_ANSWER_INTENT = "android.answerIntent"
+
+        /** A channel for calls already going on: Google's phone_ongoing_call, AOSP's too. */
+        private val ONGOING_CHANNEL = Regex("ongoing|outgoing", RegexOption.IGNORE_CASE)
+
+        /** AudioManager.MODE_RINGTONE / MODE_IN_CALL / MODE_IN_COMMUNICATION. */
+        const val MODE_RINGTONE = 1
+        const val MODE_IN_CALL = 2
+        const val MODE_IN_COMMUNICATION = 3
+
+        const val CATEGORY_CALL = "call"
+        const val CATEGORY_MISSED_CALL = "missed_call"
+
+        /** Notification.CallStyle.CALL_TYPE_INCOMING / _ONGOING / _SCREENING. */
+        const val CALL_INCOMING = 1
+        const val CALL_ONGOING = 2
+        const val CALL_SCREENING = 3
 
         /**
          * A chat's people are everyone in it, so there only the newest message's sender counts -
