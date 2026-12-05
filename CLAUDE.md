@@ -205,6 +205,24 @@ app behaves as with 35), and what it means here, read from Android's "Behavior c
   the installer's own intent from `EXTRA_INTENT`, which the system made), broadcast priorities only within a process.
 - **Coming with 37** (not asked by Play yet): the local network permission becomes enforced. A webhook to a LAN
   address (Home Assistant, a NAS, AutoAI's local test server) will then need it.
+- **Verified on the emulator** (2026-12-05, debug build of the branch unless said; a throwaway Android 16 AVD from
+  `system-images;android-36;google_apis;x86_64`, a Pixel 6 profile with gesture navigation, and `umai_test` on 15):
+  - Android 16: edge-to-edge right on home, editor (also with the keyboard up: the field stays above it), settings
+    and the alarm screen. Back by gesture and by `KEYCODE_BACK` from settings, the rule editor and the log went
+    home; at home it went to the launcher with the process alive. A PIN lock, screen off, a "wakeup" post: the
+    alarm screen over the lock (`mKeyguardOccluded=true`), screen on, `AlarmService` foreground with type
+    mediaPlayback (0x2), Stop ended it and the lock was back. Keep-alive foreground with specialUse.
+  - The webhook queue on 16: 503, retried after 5 s, 200, "Got through on attempt 2". After a 503 with the
+    listener cut off and the process killed (`run-as kill -9`), keep-alive off: `WebhookJob` started the process
+    and delivered after 8-17 s, three times; the 0.4.1 build (targetSdk 35) did the same in 8 s twice. **Once**
+    (the first such run, right after `am force-stop` and a new config.json) JobScheduler held the job for more than
+    4 minutes with `Ready: true` and every constraint met, and the watchdog's check job too; the update to the
+    other build started the process (MY_PACKAGE_REPLACED) and it went out then. Not seen again, with either target.
+  - The R8 release build (debug key, targetSdk 36) on 16: example rule saved, its alarm rang (heads-up while the
+    app was in front, the alarm screen from it), Stop; no crash, no missing class.
+  - Android 15 (`umai_test`): keep-alive foreground, the alarm screen with the screen off, the queue's 503 -> 200.
+  - Not tried: a real phone (One UI), the self-update's install prompt on 16 (the intent-redirection hardening),
+    large screens on 16, Android 14 and older.
 
 ## Dependency locks
 
@@ -249,7 +267,11 @@ executable in git (mode 100755). The actions are pinned to a commit: an update p
 commit and its tag in the comment. `setup-gradle` keeps `cache-provider: basic`, as its default
 cache is proprietary and under Gradle's terms of use.
 
-Emulator `umai_test` (API 35) boots headless:
+**Android 16:** the SDK has `system-images;android-36;google_apis;x86_64` since #1414. A throwaway phone AVD:
+`avdmanager create avd -n <name> -k "system-images;android-36;google_apis;x86_64" -d pixel_6` (answer `no`), started
+like `umai_test`, deleted with `avdmanager delete avd -n <name>` afterwards.
+
+Emulator `umai_test` (API 35, a Pixel Tablet profile: 2560x1600, landscape, smallest width 800 dp) boots headless:
 `D:\Android\sdk\emulator\emulator -avd umai_test -no-window -no-audio`.
 Grant access with `adb shell cmd notification allow_listener <pkg>/io.github.niklasvelo.wakeonnoti.system.NotiListener`,
 fake notifications with `adb shell cmd notification post -t Title tag "'text with spaces'"`
