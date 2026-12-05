@@ -5,6 +5,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.os.Build
+import android.os.SystemClock
 import androidx.core.content.IntentCompat
 import io.github.niklasvelo.wakeonnoti.BuildConfig
 import io.github.niklasvelo.wakeonnoti.actions.Http
@@ -22,6 +24,8 @@ import java.net.URL
 import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 /**
  * Same flow as UmAi's hub updater: fetch a manifest {version, file, url, sha256,
@@ -42,7 +46,9 @@ object Updater {
         data object UpToDate : State
         data class Available(val release: Release) : State
         data class Downloading(val release: Release, val percent: Int) : State
-        data class Installing(val release: Release) : State
+
+        /** Handed to Android. [asked]: Android wants the user to confirm it in its own prompt. */
+        data class Installing(val release: Release, val asked: Boolean = false) : State
         data class Failed(val message: String, val release: Release?) : State
     }
 
@@ -51,9 +57,23 @@ object Updater {
     private const val KEY_NOTIFIED = "updateNotified"
     private const val BACKGROUND_EVERY_MS = 6 * 3600_000L
 
-    private val worker = Executors.newSingleThreadExecutor()
+    private val worker = Executors.newSingleThreadScheduledExecutor()
     private val mutableState = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = mutableState
+
+    /** The install handed to Android, until its result comes or the updater stops waiting for it. */
+    private val watch = InstallWatch()
+
+    /** The session Android asked the user about, and its prompt: to put on screen once the app is. */
+    @Volatile private var prompt: Pair<Int, Intent>? = null
+
+    /** Gives up on [watch]'s attempt when no result came in time. */
+    private var timer: ScheduledFuture<*>? = null
+
+    /** MainActivity is resumed. From Android 10 on, only then may the app start the prompt. */
+    @Volatile private var onScreen = false
+
+    private fun now() = SystemClock.elapsedRealtime()
 
     val currentVersion get() = BuildConfig.VERSION_NAME.substringBefore('-')
 
@@ -157,17 +177,189 @@ object Updater {
             val release = runCatching { fetch(fresh = true) }.getOrNull()?.takeIf { isNewer(it.version) } ?: known
             try {
                 val apk = download(app, release)
+                // what an earlier attempt left waiting (a prompt nobody answered, a process that
+                // died meanwhile): Android keeps such sessions for 3 days and allows an app 50
+                for (id in Installer.leftovers(app)) {
+                    watch.abandoning(id)
+                    Installer.abandon(app, id)
+                }
+                prompt = null
                 mutableState.value = State.Installing(release)
-                Installer.install(app, apk)
+                Installer.install(app, apk) { id -> watch.started(id, now()) }
+                armTimer(app)
             } catch (e: Exception) {
+                watch.giveUp()?.let { Installer.abandon(app, it) }
                 fail("Update failed: ${e.message ?: e}", release)
             }
         }
     }
 
-    internal fun fail(message: String, release: Release? = (mutableState.value as? State.Installing)?.release) {
+    private fun fail(message: String, release: Release?) {
         mutableState.value = State.Failed(message, release)
         EventLog.error(message)
+    }
+
+    /**
+     * MainActivity resumed. An install that ended without a result, or waited past the limit, is
+     * offered again; a prompt Android asked for while the app was away goes up now. Then the
+     * quiet check.
+     */
+    fun appShown(c: Context) {
+        onScreen = true
+        val app = c.applicationContext
+        val a = watch.attempt
+        if (a != null) {
+            when (watch.onOpen(Installer.isAlive(app, a.sessionId), now())) {
+                InstallWatch.OnOpen.NONE, InstallWatch.OnOpen.WAIT -> Unit
+                InstallWatch.OnOpen.SHOW_PROMPT -> putUpPrompt(app)
+                InstallWatch.OnOpen.GONE -> offerAgain(GONE_TITLE, GONE_TEXT)
+                InstallWatch.OnOpen.TIMED_OUT -> {
+                    Installer.abandon(app, a.sessionId)
+                    offerAgain(TIMED_OUT_TITLE, TIMED_OUT_TEXT)
+                }
+            }
+        }
+        check(quiet = true)
+    }
+
+    fun appHidden() {
+        onScreen = false
+    }
+
+    /** The panel's button: Android's prompt for the install on screen again. The app is on screen. */
+    fun showPrompt(c: Context) {
+        val app = c.applicationContext
+        val id = prompt?.first ?: return
+        if (!Installer.isAlive(app, id)) {
+            if (watch.onOpen(sessionAlive = false, now()) == InstallWatch.OnOpen.GONE) offerAgain(GONE_TITLE, GONE_TEXT)
+            return
+        }
+        putUpPrompt(app)
+    }
+
+    private fun putUpPrompt(app: Context) {
+        val (id, intent) = prompt ?: return
+        if (watch.shown(id, now()) && startPrompt(app, intent)) armTimer(app)
+    }
+
+    private fun startPrompt(app: Context, intent: Intent): Boolean = try {
+        app.startActivity(Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    } catch (e: Exception) {
+        // no installer app to confirm in: nothing the user could do would finish this one
+        Log.w(TAG, "cannot start the install prompt", e)
+        val release = installing()
+        watch.giveUp()?.let { Installer.abandon(app, it) }
+        prompt = null
+        fail("Update failed: Android's install prompt could not be opened", release)
+        false
+    }
+
+    private fun installing() = (mutableState.value as? State.Installing)?.release
+
+    private const val GONE_TITLE = "did not finish"
+    private const val GONE_TEXT = "Android no longer had the install and gave no answer."
+    private const val TIMED_OUT_TITLE = "was stopped"
+    private val TIMED_OUT_TEXT = "Android's install prompt was not answered within ${InstallWatch.LIMIT_MS / 60_000} minutes."
+
+    /** The attempt is over without a result: the update is offered as it was before the tap. */
+    private fun offerAgain(title: String, text: String) {
+        stopTimer()
+        prompt = null
+        val release = installing()
+        mutableState.value = afterNoResult(mutableState.value)
+        if (release != null) EventLog.info("Update to ${release.version} $title", "$text Tap Install update to try again.")
+    }
+
+    /** The state once an install ended without a result: its release is offered again, if still newer. */
+    internal fun afterNoResult(s: State): State {
+        val release = (s as? State.Installing)?.release ?: return s
+        return if (isNewer(release.version)) State.Available(release) else State.Idle
+    }
+
+    /**
+     * The state after a final result of a session ([failure] null: success), or null to leave it.
+     * A success needs nothing: Android has stopped this process to replace it.
+     */
+    internal fun afterResult(s: State, whose: InstallWatch.Whose, failure: String?): State? {
+        if (failure == null) return null
+        return when (whose) {
+            // the updater abandoned it itself and has moved on
+            InstallWatch.Whose.ABANDONED -> null
+            InstallWatch.Whose.CURRENT -> State.Failed(failure, (s as? State.Installing)?.release)
+            // an earlier process's install, or one given up as gone just before its result came;
+            // a check or an install now running is not to be overwritten by it
+            InstallWatch.Whose.OTHER -> when (s) {
+                is State.Checking, is State.Downloading, is State.Installing -> null
+                is State.Available -> State.Failed(failure, s.release)
+                is State.Failed -> State.Failed(failure, s.release)
+                State.Idle, State.UpToDate -> State.Failed(failure, null)
+            }
+        }
+    }
+
+    /**
+     * From [InstallReceiver]: what Android says about [sessionId]. [confirm]: its prompt, with
+     * [PackageInstaller.STATUS_PENDING_USER_ACTION].
+     */
+    internal fun answered(c: Context, sessionId: Int, status: Int, message: String?, confirm: Intent?) {
+        val app = c.applicationContext
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            // the system "Do you want to update this app?" prompt. Android sends this without the
+            // right to start an activity from the background: from Android 10 on it goes up only
+            // while the app is on screen, else the next time the app is opened
+            val canShow = confirm != null && (onScreen || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q)
+            if (!watch.asked(sessionId, shown = canShow || confirm == null, now())) return
+            val release = installing()
+            if (release != null) mutableState.value = State.Installing(release, asked = true)
+            if (confirm == null) {
+                // nothing to put up; the timer gives up on it
+                Log.w(TAG, "session $sessionId asks for the user without a prompt")
+            } else {
+                prompt = sessionId to confirm
+                if (canShow) startPrompt(app, confirm)
+                // its tap opens the app, which puts the prompt up
+                else if (release != null) Notifications.updateAvailable(app, release.version)
+            }
+            armTimer(app)
+            return
+        }
+        val whose = watch.ended(sessionId)
+        if (whose == InstallWatch.Whose.CURRENT) {
+            stopTimer()
+            prompt = null
+        }
+        val failure = when (status) {
+            PackageInstaller.STATUS_SUCCESS -> null  // the installer is about to restart us
+            PackageInstaller.STATUS_FAILURE_ABORTED -> "Update cancelled"
+            else -> "Install failed: ${message ?: "status $status"}"
+        }
+        Log.i(TAG, "session $sessionId ($whose): ${failure ?: "installed"}")
+        val next = afterResult(mutableState.value, whose, failure) ?: return
+        mutableState.value = next
+        if (failure != null) EventLog.error(failure)
+    }
+
+    /** Gives up on the attempt once it waited past the limit; looks again whenever that moved. */
+    @Synchronized
+    private fun armTimer(app: Context) {
+        timer?.cancel(false)
+        val due = watch.dueAt() ?: return
+        timer = worker.schedule({
+            val id = watch.expire(now())
+            if (id == null) {
+                armTimer(app)  // the prompt went up again meanwhile, or the attempt is over
+            } else {
+                Installer.abandon(app, id)
+                offerAgain(TIMED_OUT_TITLE, TIMED_OUT_TEXT)
+            }
+        }, (due - now()).coerceAtLeast(0), TimeUnit.MILLISECONDS)
+    }
+
+    @Synchronized
+    private fun stopTimer() {
+        timer?.cancel(false)
+        timer = null
     }
 
     /** Tries every mirror; only when all fail does the last error reach the user. */
@@ -209,39 +401,69 @@ object Updater {
 
 /** An app may replace itself only with an APK signed by the same key - which is what keeps the data. */
 object Installer {
-    fun install(c: Context, apk: File) {
+    /**
+     * Commits [apk] as an update of this app; [beforeCommit] gets the session's id before Android
+     * can answer for it (on the main thread, through [InstallReceiver]).
+     *
+     * From Android 12 on it asks for no prompt: Android then installs without one if the app
+     * updates itself, holds UPDATE_PACKAGES_WITHOUT_USER_ACTION (a normal permission, so only from
+     * the first version that declares it on) and the new APK targets a recent enough API level; no
+     * other store owns its updates, and it is not the same update again within 30 s. Otherwise
+     * Android asks as before (`computeUserActionRequirement` in AOSP's PackageInstallerSession).
+     */
+    fun install(c: Context, apk: File, beforeCommit: (sessionId: Int) -> Unit) {
         val installer = c.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setAppPackageName(c.packageName)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        }
         val id = installer.createSession(params)
-        installer.openSession(id).use { session ->
-            session.openWrite("base.apk", 0, apk.length()).use { out ->
-                apk.inputStream().use { it.copyTo(out) }
-                session.fsync(out)
+        try {
+            installer.openSession(id).use { session ->
+                session.openWrite("base.apk", 0, apk.length()).use { out ->
+                    apk.inputStream().use { it.copyTo(out) }
+                    session.fsync(out)
+                }
+                val status = PendingIntent.getBroadcast(
+                    c, id, Intent(c, InstallReceiver::class.java).putExtra(PackageInstaller.EXTRA_SESSION_ID, id),
+                    PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,  // the system fills in the status
+                )
+                beforeCommit(id)
+                session.commit(status.intentSender)
             }
-            val status = PendingIntent.getBroadcast(
-                c, id, Intent(c, InstallReceiver::class.java),
-                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,  // the system fills in the status
-            )
-            session.commit(status.intentSender)
+        } catch (e: Exception) {
+            abandon(c, id)  // or it waits in Android for 3 days
+            throw e
         }
     }
+
+    /** This app's own sessions Android still keeps: earlier updates that never ended. */
+    fun leftovers(c: Context): List<Int> =
+        runCatching { c.packageManager.packageInstaller.mySessions.map { it.sessionId } }.getOrDefault(emptyList())
+
+    /** Ends [sessionId]; a committed one reports "aborted" to [InstallReceiver]. */
+    fun abandon(c: Context, sessionId: Int) {
+        try {
+            c.packageManager.packageInstaller.abandonSession(sessionId)
+        } catch (e: Exception) {
+            Log.i("Installer", "session $sessionId not abandoned: $e")  // ended already
+        }
+    }
+
+    /** Whether Android still has [sessionId] (an ended one is gone). If it cannot tell, it counts as there: the time limit ends it. */
+    fun isAlive(c: Context, sessionId: Int): Boolean =
+        runCatching { c.packageManager.packageInstaller.getSessionInfo(sessionId) != null }.getOrDefault(true)
 }
 
 class InstallReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) {
-        when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
-            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                // the system "Do you want to update this app?" prompt
-                IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)?.let {
-                    c.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }
-            }
-            PackageInstaller.STATUS_SUCCESS -> Unit  // the installer is about to restart us
-            else -> {
-                val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "status $status"
-                Updater.fail(if (status == PackageInstaller.STATUS_FAILURE_ABORTED) "Update cancelled" else "Install failed: $msg")
-            }
-        }
+        Updater.answered(
+            c,
+            sessionId = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1),
+            status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE),
+            message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE),
+            confirm = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java),
+        )
     }
 }

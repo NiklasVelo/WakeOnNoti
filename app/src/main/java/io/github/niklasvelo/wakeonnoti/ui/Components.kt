@@ -393,7 +393,17 @@ fun UpdatePanel() {
             Spacer(Modifier.height(8.dp))
             LinearProgressIndicator(progress = { s.percent / 100f }, modifier = Modifier.fillMaxWidth())
         }
-        is Updater.State.Installing -> Text("Confirm the install prompt to finish updating to ${s.release.version}.")
+        is Updater.State.Installing -> if (s.asked) {
+            Text("Confirm Android's install prompt to finish updating to ${s.release.version}.")
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = { Updater.showPrompt(context) }) { Text("Show the install prompt") }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(12.dp))
+                Text("Installing ${s.release.version}… WakeOnNoti closes when it is done.")
+            }
+        }
         is Updater.State.Failed -> {
             Text(s.message, color = MaterialTheme.colorScheme.error)
             Spacer(Modifier.height(8.dp))

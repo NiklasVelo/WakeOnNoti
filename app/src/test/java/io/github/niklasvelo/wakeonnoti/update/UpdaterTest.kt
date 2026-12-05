@@ -1,13 +1,21 @@
 package io.github.niklasvelo.wakeonnoti.update
 
+import io.github.niklasvelo.wakeonnoti.update.InstallWatch.Whose.ABANDONED
+import io.github.niklasvelo.wakeonnoti.update.InstallWatch.Whose.CURRENT
+import io.github.niklasvelo.wakeonnoti.update.InstallWatch.Whose.OTHER
+import io.github.niklasvelo.wakeonnoti.update.Updater.State
 import org.json.JSONException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Which release counts as newer than the installed one, and what the update manifest says. */
+/**
+ * Which release counts as newer than the installed one, what the update manifest says, and what
+ * the update offers once an install ends.
+ */
 class UpdaterTest {
     private fun newer(candidate: String, current: String) = Updater.isNewer(candidate, current)
 
@@ -129,5 +137,69 @@ class UpdaterTest {
         for (body in listOf("", "<!DOCTYPE html><title>404</title>", "[]", "{\"url\": \"$raw\"}")) {
             assertThrows(body, JSONException::class.java) { read(body) }
         }
+    }
+
+    // ------------------------------------------------- an install that ends --
+
+    private fun release(version: String) = Updater.Release(version, listOf(raw), "", 0, "")
+    private val next = release("999.0.0")
+    private val old = release("0.0.1")
+
+    @Test
+    fun `an install that ended without a result offers its release again`() {
+        assertEquals(State.Available(next), Updater.afterNoResult(State.Installing(next)))
+        assertEquals(State.Available(next), Updater.afterNoResult(State.Installing(next, asked = true)))
+    }
+
+    @Test
+    fun `unless that release is no longer newer`() {
+        assertEquals(State.Idle, Updater.afterNoResult(State.Installing(old)))
+    }
+
+    @Test
+    fun `a state that is not installing stays as it is`() {
+        for (s in listOf(State.Idle, State.Checking, State.UpToDate, State.Available(next), State.Downloading(next, 40), State.Failed("x", next))) {
+            assertEquals(s, Updater.afterNoResult(s))
+        }
+    }
+
+    @Test
+    fun `a success changes nothing, Android is replacing the app`() {
+        for (whose in InstallWatch.Whose.entries) {
+            assertNull(Updater.afterResult(State.Installing(next, asked = true), whose, failure = null))
+            assertNull(Updater.afterResult(State.Idle, whose, failure = null))
+        }
+    }
+
+    @Test
+    fun `the attempt's failure is shown with its release, for a retry`() {
+        assertEquals(State.Failed("Update cancelled", next), Updater.afterResult(State.Installing(next, asked = true), CURRENT, "Update cancelled"))
+        assertEquals(State.Failed("Install failed: x", next), Updater.afterResult(State.Installing(next), CURRENT, "Install failed: x"))
+    }
+
+    @Test
+    fun `the aborted session the updater abandoned itself changes nothing`() {
+        for (s in listOf(State.Idle, State.Available(next), State.Installing(next), State.Downloading(next, 3), State.Failed("x", next))) {
+            assertNull(Updater.afterResult(s, ABANDONED, "Update cancelled"))
+        }
+    }
+
+    @Test
+    fun `a failure nobody waited for does not overwrite a check or an install running now`() {
+        for (s in listOf(State.Checking, State.Downloading(next, 3), State.Installing(next), State.Installing(next, asked = true))) {
+            assertNull(Updater.afterResult(s, OTHER, "Update cancelled"))
+        }
+    }
+
+    @Test
+    fun `a failure that came after the app gave the install up as gone is shown, with the release offered`() {
+        assertEquals(State.Failed("Update cancelled", next), Updater.afterResult(State.Available(next), OTHER, "Update cancelled"))
+        assertEquals(State.Failed("Install failed: y", next), Updater.afterResult(State.Failed("x", next), OTHER, "Install failed: y"))
+    }
+
+    @Test
+    fun `an earlier process's failure is shown as before, with nothing to retry`() {
+        assertEquals(State.Failed("Update cancelled", null), Updater.afterResult(State.Idle, OTHER, "Update cancelled"))
+        assertEquals(State.Failed("Update cancelled", null), Updater.afterResult(State.UpToDate, OTHER, "Update cancelled"))
     }
 }

@@ -138,7 +138,9 @@ Two ways around it:
   under Setup.
 
 You only do this once: later versions arrive through the app's own *Install update*
-button (if Play Protect objects there as well, the same two ways work).
+button (if Play Protect objects there as well, the same two ways work). On Android 12 and
+newer, updates after the first one install without Android's confirmation prompt: the app
+closes, and a notification says it was updated.
 
 ## Setup
 

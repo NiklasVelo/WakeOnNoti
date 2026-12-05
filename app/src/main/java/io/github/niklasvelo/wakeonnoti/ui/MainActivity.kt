@@ -56,7 +56,13 @@ class MainActivity : ComponentActivity() {
         Health.tick.value++
         // the user is looking: if the listener is gone, repair now rather than after the backoff
         ListenerDoctor.checkSoon(userPresent = true)
-        Updater.check(quiet = true)
+        // also ends an install that hangs, and puts up a prompt Android asked for meanwhile
+        Updater.appShown(this)
+    }
+
+    override fun onPause() {
+        Updater.appHidden()
+        super.onPause()
     }
 
     companion object {

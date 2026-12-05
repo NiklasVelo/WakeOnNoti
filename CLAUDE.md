@@ -53,7 +53,7 @@ the policy current at the time, these are from memory:
 
 - Play Console developer account (one-time fee, identity verification). New personal
   accounts must run a closed test with a minimum number of testers for ~14 days first.
-- A `play` product flavor **without the self-updater and REQUEST_INSTALL_PACKAGES**:
+- A `play` product flavor **without the self-updater, REQUEST_INSTALL_PACKAGES and UPDATE_PACKAGES_WITHOUT_USER_ACTION**:
   Play forbids apps updating themselves outside Play. The `github` flavor keeps it.
 - **Play App Signing with the existing release key** (upload it; do not let Google
   generate one). Then GitHub and Play builds are the same signer and a GitHub install
@@ -102,7 +102,9 @@ the policy current at the time, these are from memory:
   what follows the first value), `Outbox` (the queue's rules: `PendingCall`, `Attempt`, `Delivery`
   with backoff, verdict per status, Retry-After, limits, log texts; no Android, unit-tested),
   `WebhookQueue` (the file, the sending thread, the timer, `WebhookJob`, the network callback).
-- `update/Updater.kt` - check, download, sha256, PackageInstaller session.
+- `update/Updater.kt` - check, download, sha256, PackageInstaller session, what Android answers. `InstallWatch`
+  (the install handed to Android until its result: the prompt, the 10-minute limit, whose result it is; no Android,
+  unit-tested).
 - `ui/` - plain screen stack in `MainActivity` (no nav library). `ContactChips` opens the system
   contact picker.
 
@@ -195,6 +197,26 @@ Offline: `svc wifi disable` and `svc data disable`.
   commit-pinned raw URL first, with the release asset as fallback (`urls` in version.json).
   ai.umaai.eu has no AAAA record either - a webhook to it can fail on that network the
   same way until the VPS gets one.
+- **The update's "Installing" could hang for good (AutoAI task #1411).** Android sends
+  STATUS_PENDING_USER_ACTION with `setPendingIntentBackgroundActivityLaunchAllowed(false)` (AOSP 15
+  `PackageInstallerSession.sendOnUserActionRequired`), so `InstallReceiver` can put the prompt up only
+  while the app is on screen (Android 10+). Left during the download, the prompt never appeared, no
+  result came, and the state stayed "Installing" (no button, no more checks) until the process died -
+  with a bound listener, days. Now `InstallWatch` follows the session: a prompt asked for while away goes
+  up when MainActivity resumes (plus the "is available" notification, whose tap opens the app); no
+  result 10 minutes after the commit or the prompt last going up -> session abandoned, update offered
+  again (Available); a session Android no longer has (`getSessionInfo` null) -> offered again when the
+  app opens. Its own abandon reports "aborted" (`dispatchSessionFinished`), so results go by session
+  id and those are ignored. Leftover sessions (Android keeps them 3 days, 50 per app) are abandoned
+  before a new install. **Android 12+ updates without the prompt**: `setRequireUserAction(
+  USER_ACTION_NOT_REQUIRED)` + UPDATE_PACKAGES_WITHOUT_USER_ACTION (normal permission). Read in AOSP
+  `computeUserActionRequirement`: a self-update (`targetPackageUid == mInstallerUid`) qualifies whoever
+  installed the app, unless another installer owns its updates (Play's update ownership, 14+); also
+  needed: install from unknown sources allowed, a target SDK the platform accepts (Android 15: 33+),
+  not the same package again within 30 s (`SilentUpdatePolicy`). Any of these failing just brings the
+  prompt back. The permission is granted with the install, so the first update *to* the version that
+  declares it still asks. Silently, the app is killed and replaced: `BootReceiver`'s "updated"
+  notification is the way back. Not verified on a device yet.
 - **Alarm volume = stream at max + player gain.** STREAM_ALARM has only ~7 steps, so a
   rule's own volume raises the stream to max (`StreamOverride`, restored on stop) and
   sets the precise level with `MediaPlayer.setVolume` (`AlarmSound.gain`: 0.3 dB per %,
