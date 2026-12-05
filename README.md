@@ -204,6 +204,9 @@ fine, but cannot update an install of the published APK (Android requires the sa
 Releases: `powershell -File scripts\publish.ps1 -Bump patch -Notes "what changed"` bumps
 `VERSION`, builds and signs the APK, commits it to `release/`, creates the GitHub release,
 and finally publishes `release/version.json` – the manifest the app's updater reads.
+It releases only a clean, tested state: on `main`, nothing uncommitted, level with
+`origin/main` (commit and push first), unit tests green and lint without errors.
+`-DryRun` runs these checks and stops.
 
 ## Roadmap
 

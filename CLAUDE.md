@@ -15,11 +15,20 @@ instance: AutoAI lets every user name their agent, so the universal name is Auto
 After any change that should reach the phone:
 
 ```powershell
-git commit ...                                     # publish.ps1 refuses a dirty tree
+git commit ...; git push                           # on main; publish.ps1 refuses anything else
 powershell -File scripts\publish.ps1 -Bump patch -Notes "what changed"
 ```
 
-It bumps `VERSION`, builds + verifies the signed APK, commits
+Only a clean, tested state is released. Before it writes `VERSION` and builds the APK it runs
+`git fetch --tags origin` (release tags are made on GitHub by `gh release create`, so a
+clone does not have the newest ones by itself) and stops unless: branch `main`, clean tree,
+`main` == `origin/main`, version not tagged, `:app:testDebugUnitTest` green,
+`:app:lintDebug` without errors. Right before the upload it checks branch, tree and
+`origin/main` once more. `-DryRun` stops after the checks (no APK, `VERSION` untouched),
+`-NoPush` after the build. `-SkipTestsAndLint` is for emergencies only; the git checks cannot
+be skipped.
+
+Then it bumps `VERSION`, builds + verifies the signed APK, commits
 `release/WakeOnNoti.apk`, creates GitHub release `vX.Y.Z`, then writes and pushes
 `release/version.json` LAST - that file is the update channel installed apps poll
 (`BuildConfig.UPDATE_MANIFEST_URL`, raw.githubusercontent.com, ~5 min CDN cache that
