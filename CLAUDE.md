@@ -401,13 +401,13 @@ Offline: `svc wifi disable` and `svc data disable`.
   (URL, method, headers with Content-Type, body; #1405's JSON-or-text decision unchanged), and
   `WebhookQueue` saves it before the first attempt. Retried: no connection (IOException, but not
   MalformedURL/Protocol), 429, 5xx, no valid status; backoff 5 s doubling to 10 min, Retry-After
-  (seconds or HTTP date) as a lower bound. Given up: other 4xx, and 3xx (what HttpURLConnection did
-  not follow, http<->https or a 307/308 for POST, never arrived; up to 0.4.1 that logged as
-  success). No connection, 429 and 502-504 (and any Retry-After) pause the whole server
-  (scheme://host:port) so it gets one call per pause and the rest follow oldest first; a 500 holds
+  (seconds or HTTP date) as a lower bound. Given up: other 4xx, and 3xx (see "Redirects" below; up
+  to 0.4.1 that logged as success). No connection, 429 and 502-504 (and any Retry-After) pause the
+  whole server (scheme://host:port) so it gets one call per pause and the rest follow oldest first; a 500 holds
   up only its own call, so one body the server chokes on does not block the others. At most 100
   waiting (the oldest is dropped) and 24 h from queuing; drops are logged grouped by reason. The log
-  shows the server only, never path, query, headers or body (`Delivery.report`, tested).
+  shows the server only, never path, query, headers or body (`Delivery.report`, tested); the one
+  exception is where a redirect points.
   - The file is `no_backup/webhook_queue.json`: it holds tokens, so it is outside every backup,
     deleted when nothing waits, and an unreadable one is deleted, not kept as a copy.
   - While the process lives, a timer on the sending thread sends; `WebhookJob` (JobScheduler id 2,
@@ -427,6 +427,20 @@ Offline: `svc wifi disable` and `svc data disable`.
   waited with 0 attempts, the job waiting for CONNECTIVITY, and went out within a second of the
   network coming back; a 404 was sent once and given up; the queue file was gone afterwards, the job
   cancelled, and `log.json` held none of the URL's path, query or the Authorization header.
+- **Redirects: only a GET is followed (AutoAI task #1412).** Android's HttpURLConnection, left to
+  itself, sends a POST or PUT answered with 301, 302 or 303 on as a GET without its body (headers,
+  Authorization included on the same host), and the 200 to that logged as delivered (measured on
+  the emulator, API 35; 307/308 and http->https it does not follow). The JVM of the unit tests
+  does otherwise (HttpRetryException with a fixed-length body), so a test cannot show Android's
+  way. `WebhookQueue.attempt` therefore sets `instanceFollowRedirects` for a GET only; the
+  updater's requests follow as before. A 3xx is given up, not retried: the retry would send the
+  same request to the same URL, and a server may have acted on a POST before redirecting
+  (post/redirect/get). `Delivery.redirectNote` adds where it points to the log: server and path
+  masked by `Credentials`, never user info or query. Not covered: a GET that is followed to
+  something like a login page that answers 200 still counts.
+  Verified on the emulator (2026-12-05, API 35, debug build, a local server): POST 301/302/303/307/308
+  and PUT 302 sent once and given up with the address; GET 301/307 followed and delivered; GET and
+  POST to https given up with the address; no Location; *Send test*.
 - **Webhook passwords and tokens never leave the phone (AutoAI task #1413).** config.json is the one
   file Android's backup carries, so it holds them only as markers `{secret:<id>}`; the values are in
   `secrets.json` (`ConfigKeeper`'s vault, in no backup rule, `BackupRulesTest`). The id is random, so

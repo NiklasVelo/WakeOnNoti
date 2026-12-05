@@ -205,15 +205,22 @@ for you unless you give one. Placeholders in the URL are URL-encoded.
 closed or the phone restarted. Without a connection, or when the server answers 429 (too many
 requests) or 5xx (a server error), it is tried again after 5 s, 10 s, 20 s and so on, at most
 10 minutes apart, and never sooner than the server asks (`Retry-After`). Without any network
-nothing is tried: it goes out as soon as there is one again. Any other answer would only come
-again, so it is not repeated: 4xx such as 401 or 404 (check the URL and the token), or a redirect
-Android does not follow, such as from `http://` to `https://` (use the address it points to). A
-server that is down gets one call at a time; the others wait and follow oldest first once it is
-back. A webhook is dropped after 24 hours, and the oldest also makes room when 100 are waiting; the
-log says so. The log shows only the server (`https://host:port`), never the rest of the URL, the
-headers or the body, and an error message that quotes a password or token shows `***` instead. A
-server that answered too late may get a call twice. *Send test* in the
-editor tries once, right away, and only shows the result.
+nothing is tried: it goes out as soon as there is one again. Only a 2xx answer counts as
+delivered. Any other one would only come again, so it is not repeated: 4xx such as 401 or 404
+(check the URL and the token), or a redirect (3xx). A server that is down gets one call at a time;
+the others wait and follow oldest first once it is back. A webhook is dropped after 24 hours, and
+the oldest also makes room when 100 are waiting; the log says so. The log shows only the server
+(`https://host:port`), never the rest of the URL, the headers or the body, and an error message
+that quotes a password or token shows `***` instead. A server that answered too late may get a call
+twice. *Send test* in the editor tries once, right away, and only shows the result.
+
+**Redirects.** A POST or PUT is never sent after a redirect: Android would turn it into a GET
+without its body, or not follow at all. A GET goes along to the new address and counts by what
+answers there, except where Android does not follow, such as from `http://` to `https://`. A
+redirect that is not followed fails, and the log says where it points (`Redirects to https://…`):
+if that is the right address, put it into the webhook's URL. That one address is shown with its
+path, but without its query (`?…`) and with passwords and tokens as `***`. A server that answers a
+POST it has already taken with a redirect shows up as failed too; it is not sent again.
 
 ## Privacy
 

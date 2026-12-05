@@ -8,8 +8,11 @@ import java.net.URL
 
 /** Blocking HTTP on HttpURLConnection - callers are already on worker threads. */
 object Http {
-    /** [retryAfter]: the Retry-After header, if the server sent one. */
-    class Response(val code: Int, val body: String, val retryAfter: String? = null)
+    /**
+     * [retryAfter]: the Retry-After header, if the server sent one. [location]: the Location header,
+     * as an absolute URL where it can be read as one (a server may send it relative).
+     */
+    class Response(val code: Int, val body: String, val retryAfter: String? = null, val location: String? = null)
 
     private const val TIMEOUT_MS = 15_000
     private val userAgent = "WakeOnNoti/${BuildConfig.VERSION_NAME}"
@@ -19,9 +22,11 @@ object Http {
         method: String = "GET",
         headers: Map<String, String> = emptyMap(),
         body: ByteArray? = null,
+        followRedirects: Boolean = true,
     ): Response {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
+            c.instanceFollowRedirects = followRedirects
             c.requestMethod = method
             c.connectTimeout = TIMEOUT_MS
             c.readTimeout = TIMEOUT_MS
@@ -35,7 +40,8 @@ object Http {
             val code = c.responseCode
             val text = (if (code >= 400) c.errorStream else c.inputStream)
                 ?.bufferedReader()?.use { it.readText() }.orEmpty()
-            return Response(code, text, c.getHeaderField("Retry-After"))
+            val location = c.getHeaderField("Location")?.let { to -> runCatching { URL(c.url, to).toString() }.getOrDefault(to) }
+            return Response(code, text, c.getHeaderField("Retry-After"), location)
         } finally {
             c.disconnect()
         }

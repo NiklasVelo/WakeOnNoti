@@ -92,8 +92,14 @@ internal class Attempt private constructor(
     val error: String?,
     /** No answer, and one may come next time (no connection, a timeout). */
     private val transient: Boolean,
+    /** The answer's Location header, absolute ([Http.Response]). Not for the log as it is: [Delivery.redirectNote]. */
+    val location: String? = null,
 ) {
-    val result get() = if (code != null) "HTTP $code" else "failed: $error"
+    val result get() = when (code) {
+        null -> "failed: $error"
+        in 300..399 -> "HTTP $code redirect"
+        else -> "HTTP $code"
+    }
 
     val verdict: Delivery.Verdict
         get() = if (code != null) Delivery.verdict(code) else if (transient) Delivery.Verdict.RETRY else Delivery.Verdict.GIVE_UP
@@ -102,7 +108,8 @@ internal class Attempt private constructor(
     val pausesServer get() = if (code == null) transient else code < 100 || code == 429 || code in 502..504
 
     companion object {
-        fun answer(code: Int, retryAfter: String? = null) = Attempt(code, retryAfter, null, false)
+        fun answer(code: Int, retryAfter: String? = null, location: String? = null) =
+            Attempt(code, retryAfter, null, false, location)
 
         /** [failed] for [call]: what it says holds none of the call's passwords and tokens either. */
         fun failed(e: Exception, call: PendingCall) = failed(e, call.url, call::mask)
@@ -136,9 +143,11 @@ internal object Delivery {
     enum class Verdict { DELIVERED, RETRY, GIVE_UP }
 
     /**
-     * 2xx is delivered. 429 and 5xx are worth another try. Everything else gets the same answer
-     * again: 4xx, and a redirect Android did not follow (http to https, or a 307/308 for a POST),
-     * which means the call did not arrive either. Below 100: no valid answer at all.
+     * 2xx alone is delivered. 429 and 5xx are worth another try. Everything else gets the same
+     * answer again: 4xx, and a redirect that was not followed (any for a POST or PUT, http to https
+     * for a GET). A retry would send the same request to the same URL, whatever the rule says by
+     * then, and a server may have acted on a POST before it answered with a redirect, so trying
+     * again could do that over and over. Below 100: no valid answer at all.
      */
     fun verdict(code: Int): Verdict = when {
         code in 200..299 -> Verdict.DELIVERED
@@ -194,12 +203,39 @@ internal object Delivery {
         }
     }
 
+    /**
+     * What the log says on top about a 3xx answer to [call]: where it points, so that the user can
+     * put that into the rule. Null for any other attempt.
+     */
+    fun redirectNote(call: PendingCall, attempt: Attempt): String? {
+        if (attempt.code !in 300..399) return null
+        val target = attempt.location?.let { shownTarget(call, it) }
+            ?: return "The server redirects, but names no address that could be shown. Check the webhook's URL."
+        return "Redirects to $target\n" +
+            "Not counted as delivered. If that is the right address, put it into the webhook's URL."
+    }
+
+    /**
+     * [location] as the log may show it, the one case where it shows more than a server: scheme,
+     * host, port and path, with passwords and tokens masked. Never user info or the query, which may
+     * hold the notification's words ("?…" says there is one). Null if it names no server.
+     */
+    private fun shownTarget(call: PendingCall, location: String): String? {
+        val end = origin.find(location)?.range?.last ?: return null
+        val server = server(location).ifEmpty { return null }
+        val rest = location.substring(end + 1).substringBefore('#')
+        // the call's own passwords and tokens wherever the address repeats them, then what else reads like one
+        val shown = Credentials.maskUrl(call.mask(server + rest.substringBefore('?')))
+        return if ('?' in rest) "$shown?…" else shown
+    }
+
     class Report(val kind: LogKind, val title: String, val text: String)
 
     /**
      * What the log says about an attempt: its rule, its server and its result, never the URL's
-     * path or query, the headers or the body. A call that keeps failing is reported on its first
-     * failure and once more when it gets through or is given up, not on every retry.
+     * path or query, the headers or the body; for a redirect also where it points ([redirectNote]).
+     * A call that keeps failing is reported on its first failure and once more when it gets through
+     * or is given up, not on every retry.
      */
     fun report(outcome: Outbox.Outcome, now: Long): Report? {
         val call = outcome.call
@@ -223,7 +259,11 @@ internal object Delivery {
             )
             is Outbox.Outcome.GaveUp -> Report(
                 LogKind.ERROR, "$title, not retried",
-                if (call.attempts <= 1) where else "$where\nGiven up on attempt ${call.attempts}.",
+                listOfNotNull(
+                    where,
+                    outcome.attempt?.let { redirectNote(call, it) },
+                    "Given up on attempt ${call.attempts}.".takeIf { call.attempts > 1 },
+                ).joinToString("\n"),
             )
         }
     }
@@ -262,7 +302,8 @@ internal class Outbox(calls: List<PendingCall> = emptyList(), paused: Map<String
     sealed class Outcome(val call: PendingCall) {
         class Delivered(call: PendingCall) : Outcome(call)
         class Retrying(call: PendingCall, val delay: Long) : Outcome(call)
-        class GaveUp(call: PendingCall) : Outcome(call)
+        /** [attempt]: the answer that settled it; null for a call that was dropped while being sent. */
+        class GaveUp(call: PendingCall, val attempt: Attempt? = null) : Outcome(call)
     }
 
     private val list = calls.sortedBy { it.created }.toMutableList()
@@ -317,7 +358,7 @@ internal class Outbox(calls: List<PendingCall> = emptyList(), paused: Map<String
             Delivery.Verdict.GIVE_UP -> {
                 if (i >= 0) list.removeAt(i)
                 tidy()
-                Outcome.GaveUp(call)
+                Outcome.GaveUp(call, attempt)
             }
             // dropped while it was being sent (the queue was full): the log said so already
             Delivery.Verdict.RETRY -> if (i < 0) Outcome.GaveUp(call) else {

@@ -37,7 +37,8 @@ object Webhook {
             val call = prepare(a, rule, e, System.currentTimeMillis())
             val attempt = WebhookQueue.attempt(call)
             val ok = attempt.verdict == Delivery.Verdict.DELIVERED
-            EventLog.add(if (ok) LogKind.INFO else LogKind.ERROR, "Test webhook for \"$rule\": ${attempt.result}", call.server)
+            val text = listOfNotNull(call.server, Delivery.redirectNote(call, attempt)).joinToString("\n")
+            EventLog.add(if (ok) LogKind.INFO else LogKind.ERROR, "Test webhook for \"$rule\": ${attempt.result}", text)
             onResult(attempt.result)
         }
     }

@@ -31,7 +31,7 @@ class DeliveryTest {
 
     @Test
     fun `only 2xx is delivered`() {
-        for (code in listOf(200, 201, 202, 204, 299)) assertEquals("$code", DELIVERED, Delivery.verdict(code))
+        for (code in -1..599) assertEquals("$code", code in 200..299, Delivery.verdict(code) == DELIVERED)
     }
 
     @Test
@@ -42,7 +42,7 @@ class DeliveryTest {
     }
 
     @Test
-    fun `other 4xx and redirects Android did not follow are given up`() {
+    fun `other 4xx and redirects are given up`() {
         val codes = listOf(400, 401, 403, 404, 405, 408, 410, 413, 422, 451, 499, 300, 301, 302, 304, 307, 308)
 
         for (code in codes) assertEquals("$code", GIVE_UP, Delivery.verdict(code))

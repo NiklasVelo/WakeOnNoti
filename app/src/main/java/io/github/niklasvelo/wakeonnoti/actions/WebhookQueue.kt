@@ -76,10 +76,17 @@ object WebhookQueue {
         }
     }
 
-    /** One attempt at [call]; never throws. */
+    /**
+     * One attempt at [call]; never throws. A redirect is followed for a GET only, which stays the
+     * same request. A POST or PUT that Android follows after a 301, 302 or 303 arrives as a GET
+     * without its body, and the answer to that would read as delivered.
+     */
     internal fun attempt(call: PendingCall): Attempt = try {
-        val r = Http.request(call.url, call.method, call.headers.toMap(), call.body?.toByteArray(Charsets.UTF_8))
-        Attempt.answer(r.code, r.retryAfter)
+        val r = Http.request(
+            call.url, call.method, call.headers.toMap(), call.body?.toByteArray(Charsets.UTF_8),
+            followRedirects = call.method == "GET",
+        )
+        Attempt.answer(r.code, r.retryAfter, r.location)
     } catch (e: Exception) {
         Attempt.failed(e, call)
     }
