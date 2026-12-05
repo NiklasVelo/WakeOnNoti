@@ -62,8 +62,8 @@ class RuleVerdictTest {
     fun `each rule cools down by itself`() {
         val fired = mapOf("wake" to t0)
         val other = minute.copy(id = "other")
-        assertEquals("cooldown", RuleVerdict.whyNot(minute, noti(at = t0 + sec), CallTracker(), fired::get))
-        assertNull(RuleVerdict.whyNot(other, noti(at = t0 + sec), CallTracker(), fired::get))
+        assertEquals("cooldown", RuleVerdict.whyNot(minute, noti(at = t0 + sec), CallTracker(), lastFired = fired::get))
+        assertNull(RuleVerdict.whyNot(other, noti(at = t0 + sec), CallTracker(), lastFired = fired::get))
     }
 
     @Test

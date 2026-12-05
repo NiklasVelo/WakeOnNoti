@@ -79,7 +79,9 @@ the policy current at the time, these are from memory:
   `EventLog.kt` (filesDir/log.json, newest first, 200 entries).
 - `engine/` - `NotiEvent` (flattens a notification to title/text, plus its people and call signals;
   `ringing` decides whether a call is the caller calling, `callDetails()` is the call's log text),
-  `Matcher` (`whyNot` says why a rule does not fit, for the log), `ContactMatch` (the rule's contacts
+  `Matcher` (`whyNot` says why a rule does not fit, for the log),
+  `PatternGuard` (a rule's regex with a length and time limit, off the main thread; no Android,
+  unit-tested), `ContactMatch` (the rule's contacts
   and typed numbers/prefixes: link, number, prefix, name; no Android, unit-tested), `CallTracker` (once
   per call, ringing -> answered; no Android, unit-tested), `Dedupe` (is it news: key + content, the
   30 s window across keys; no Android), `CatchUp` (what came while the listener was disconnected: the
@@ -359,6 +361,20 @@ Offline: `svc wifi disable` and `svc data disable`.
   check stayed red on the owner's A17 with nothing to switch (2026-11-03). Verified on the
   emulator: access on -> switch disabled+off; access off -> switch enabled+on.
 - **Group summaries are skipped** - they repeat their children.
+- **A rule's regex must not run on the main thread unguarded (AutoAI task #1421).** The rules are
+  checked in the listener's callbacks, and a pattern like `(a+)+$` on a long run of "a" and a "b" can
+  backtrack practically forever there. `PatternGuard` gives a pattern the first 8000 characters and
+  1 s on a thread of its own; given up is no match and an ERROR in the log. Never use
+  `containsMatchIn` on a user's pattern directly. **A CharSequence that throws after a deadline would
+  not work**: Android's `Matcher` calls `input.toString()` on reset and copies that into ICU's memory,
+  so `charAt()` is never called while matching (read in AOSP android15-release, libcore
+  `Matcher.java` and `external/icu` `libcore_bridge`); the JVM of the tests does call it. Android's
+  bridge sets no ICU time limit and nothing interrupts a running match, so a given-up thread goes on
+  (lowest priority) until the match or the process ends: hence at most two per pattern, then it is
+  skipped. The matching natives are plain JNI (no `@FastNative`), so such a thread should not hold up
+  the GC. The JVM shortcuts some runaway patterns that ICU may not (`(a+)+$` is only quadratic there;
+  `(.*a){30}$` never ends on it). `.*foo.*bar` on 8000 characters took 0.65 s on the PC's JVM: do not
+  tighten the limits without measuring. Unit-tested only, not run on a device.
 - **What came during a listener outage is caught up on the reconnect (AutoAI task #1402).** Up to
   0.4.1 everything showing at `onListenerConnected` was seeded as known, so a wake-up that came while
   the listener was gone never rang. `CatchUp` keeps the time it was last surely connected

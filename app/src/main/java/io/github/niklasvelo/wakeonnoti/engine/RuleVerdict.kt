@@ -9,11 +9,18 @@ import io.github.niklasvelo.wakeonnoti.data.Rule
 object RuleVerdict {
     /**
      * Null when [rule] fires for [e], else why not, in a few words for the log. [lastFired] says
-     * when the rule of an id last fired; it is asked only for a rule with a cooldown.
+     * when the rule of an id last fired; it is asked only for a rule with a cooldown. [gaveUp] goes
+     * to [Matcher.whyNot].
      */
-    fun whyNot(rule: Rule, e: NotiEvent, calls: CallTracker, lastFired: (ruleId: String) -> Long?): String? {
+    fun whyNot(
+        rule: Rule,
+        e: NotiEvent,
+        calls: CallTracker,
+        gaveUp: (pattern: String, why: String) -> Unit = { _, _ -> },
+        lastFired: (ruleId: String) -> Long?,
+    ): String? {
         if (!rule.enabled) return "off"
-        Matcher.whyNot(rule, e)?.let { return it }
+        Matcher.whyNot(rule, e, gaveUp)?.let { return it }
         if (calls.firedBefore(rule.id, e)) return "fired for this call already"
         if (coolingDown(rule, e.time, lastFired)) return "cooldown"
         return null

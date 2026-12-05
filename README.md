@@ -31,7 +31,9 @@ with an **Install update** button, and your rules and settings are kept.
     contact. A call nobody answers fires once more as a missed call; a cooldown of about 2 minutes
     makes that one alarm
   - **contains** – any / all of your words, or regular expressions; in the title,
-    the text, or anywhere; optionally case-sensitive or whole words only
+    the text, or anywhere; optionally case-sensitive or whole words only. A regular expression
+    that is not done within a second counts as not matching, and the log says so; it sees the
+    first 8000 characters
   - **but not** – words that cancel the match
   - **skip ongoing** – optionally leaves out ongoing notifications, such as music players,
     navigation and timers, which would otherwise fire with every change

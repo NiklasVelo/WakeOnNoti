@@ -96,14 +96,24 @@ object RuleEngine {
      * [CatchUp], so a cooldown holds across a restart of the process.
      */
     private fun verdict(rule: Rule, e: NotiEvent): String? =
-        RuleVerdict.whyNot(rule, e, calls) { catchUp.lastFired(it) }
+        RuleVerdict.whyNot(rule, e, calls, { pattern, why -> patternGivenUp(rule, e, pattern, why) }) { catchUp.lastFired(it) }
+
+    /** A pattern given up counts as no match: without an entry the rule would just stay silent. */
+    private fun patternGivenUp(rule: Rule, e: NotiEvent, pattern: String, why: String) = EventLog.add(
+        LogKind.ERROR,
+        "\"${rule.label}\": a pattern was given up and counts as no match",
+        "$why\nPattern: $pattern\n${e.appName}: ${e.title}",
+        e.pkg,
+    )
 
     /**
      * [e] came while the listener was disconnected and is too old to fire: the log says which rules
      * it would have fired, and it is given up for good ([CatchUp.gaveUp]).
      */
     private fun missed(context: Context, e: NotiEvent) {
-        val rules = Store.rules.filter { it.enabled && Matcher.whyNot(it, e) == null }
+        val rules = Store.rules.filter { rule ->
+            rule.enabled && Matcher.whyNot(rule, e) { pattern, why -> patternGivenUp(rule, e, pattern, why) } == null
+        }
         if (rules.isEmpty()) return
         catchUp.gaveUp(e)
         EventLog.add(
