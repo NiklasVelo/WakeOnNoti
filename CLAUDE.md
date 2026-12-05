@@ -184,12 +184,15 @@ Offline: `svc wifi disable` and `svc data disable`.
 - **Dedupe must not use the notification's `when`.** `cmd notification post`
   (and many apps) refresh it on every in-place update, so an identical re-post
   rang again. Identity is key + title + text (+ newest message time for chats);
-  `onNotificationRemoved` forgets the key so a re-alert after dismissal fires - but not within
-  30 s of the post that was news: for that long the same words (of the same app) are no news under
-  any key, the dismissed one included, so a notification swiped away and back at once stays quiet,
-  and so does a key going from text A to B and back to A. What was held back that way is known
-  under its key, so its unchanged updates stay quiet after the 30 s too. Calls are not affected.
-  Intended (Niklas, AutoAI task #1430: it stays that way); `DedupeTest` pins it.
+  `onNotificationRemoved` forgets the key so a re-alert after dismissal fires - once 30 s have
+  passed. The same words (of the same app) are news at most once in 30 s, under any key. The window
+  runs from the post that was news; dismissals and held-back posts do not move it. Swiped away and
+  back sooner (under the old key or a new one), or text A to B and back to A: quiet for the rest of
+  the window, then its first post is news. There is no timer, Android has to hand it over again,
+  which may be hours later. Up to 0.4.1 it stayed quiet in every later unchanged update (Niklas,
+  AutoAI task #1430: swiped away and back at once stays quiet, but only for the 30 s). A copy under
+  another key of a notification that still shows stays quiet for good, and so does what a
+  (re)connect seeds. Calls are not affected. `DedupeTest` pins it.
 - **Play Protect hard-blocks browser/file-manager installs of this app** ("kann Zugriff
   auf sensible Daten anfordern ... Identitätsdiebstahl und Finanzbetrug", 2026-10-29).
   That is *enhanced fraud protection*: permission-based (notification listener, SMS,

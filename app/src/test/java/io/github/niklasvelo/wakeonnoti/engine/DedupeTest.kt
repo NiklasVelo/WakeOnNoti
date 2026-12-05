@@ -1,5 +1,6 @@
 package io.github.niklasvelo.wakeonnoti.engine
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -107,10 +108,13 @@ class DedupeTest {
         assertTrue(d.isNew(call.copy(time = t0 + sec)))
     }
 
+    // ------------------------------------------- held back, and for how long --
+
     /*
-     * Intended: the 30-second memory goes by the words alone, so it holds a key's own earlier ones
-     * too, not only copies under another key. A notification dismissed and back at once, or changed
-     * and changed back, is no news (found in task #1409; Niklas, task #1430: it stays that way).
+     * The 30-second memory goes by the words alone, so it holds a key's own earlier ones too, not
+     * only copies under another key: a notification dismissed and back at once, or changed and
+     * changed back, is no news (found in task #1409). For the 30 seconds and no longer: its first
+     * post after them is news (Niklas, task #1430). A copy of one that still shows stays quiet.
      */
 
     @Test
@@ -122,11 +126,119 @@ class DedupeTest {
     }
 
     @Test
+    fun `dismissed and back at once, its first post after the 30 seconds is news, and only that one`() {
+        val d = Dedupe()
+        assertTrue(d.isNew(noti()))
+        d.forget("a")
+        assertFalse(d.isNew(noti(at = t0 + 5 * sec)))
+        assertFalse(d.isNew(noti(at = t0 + 30 * sec)))
+        assertTrue(d.isNew(noti(at = t0 + 30 * sec + 1)))
+        assertFalse(d.isNew(noti(at = t0 + 31 * sec)))
+        assertFalse(d.isNew(noti(at = t0 + 10 * 3600 * sec)))
+    }
+
+    @Test
+    fun `that first post may come hours later`() {
+        val d = Dedupe()
+        assertTrue(d.isNew(noti()))
+        d.forget("a")
+        assertFalse(d.isNew(noti(at = t0 + 5 * sec)))
+        assertTrue(d.isNew(noti(at = t0 + 10 * 3600 * sec)))
+    }
+
+    @Test
+    fun `updates every few seconds after a dismissal do not stretch the wait, and get through once`() {
+        val d = Dedupe()
+        assertTrue(d.isNew(noti()))
+        d.forget("a")
+        val news = (1L..120L).map { it * 5 }.filter { d.isNew(noti(at = t0 + it * sec)) }
+        assertEquals(listOf(35L), news)
+    }
+
+    @Test
+    fun `an app removing and posting again every few seconds gets through once per 30 seconds`() {
+        val d = Dedupe()
+        val news = (0L..30L).map { it * 5 }.filter {
+            d.forget("a")
+            d.isNew(noti(at = t0 + it * sec))
+        }
+        assertEquals(listOf(0L, 35L, 70L, 105L, 140L), news)
+    }
+
+    @Test
+    fun `so does one that takes a new key each time`() {
+        val d = Dedupe()
+        val news = (0L..30L).map { it * 5 }.filter {
+            d.forget("key-${it - 5}")
+            d.isNew(noti("key-$it", at = t0 + it * sec))
+        }
+        assertEquals(listOf(0L, 35L, 70L, 105L, 140L), news)
+    }
+
+    @Test
+    fun `back under a new key once the old one is gone, it only waits as well`() {
+        val d = Dedupe()
+        assertTrue(d.isNew(noti("1")))
+        d.forget("1")
+        assertFalse(d.isNew(noti("2", at = t0 + 5 * sec)))
+        assertTrue(d.isNew(noti("2", at = t0 + 31 * sec)))
+        assertFalse(d.isNew(noti("2", at = t0 + 90 * sec)))
+    }
+
+    @Test
     fun `within 30 seconds a key going back to its earlier words is no news`() {
         val d = Dedupe()
         assertTrue(d.isNew(noti(text = "door open")))
         assertTrue(d.isNew(noti(text = "door closed", at = t0 + 5 * sec)))
         assertFalse(d.isNew(noti(text = "door open", at = t0 + 10 * sec)))
+    }
+
+    @Test
+    fun `the earlier words it went back to are news again 30 seconds after they last were`() {
+        val d = Dedupe()
+        assertTrue(d.isNew(noti(text = "door open")))
+        assertTrue(d.isNew(noti(text = "door closed", at = t0 + 5 * sec)))
+        assertFalse(d.isNew(noti(text = "door open", at = t0 + 10 * sec)))
+        assertFalse(d.isNew(noti(text = "door open", at = t0 + 30 * sec)))
+        assertTrue(d.isNew(noti(text = "door open", at = t0 + 31 * sec)))
+        assertFalse(d.isNew(noti(text = "door open", at = t0 + 90 * sec)))
+    }
+
+    @Test
+    fun `a copy of a notification that still shows stays quiet in all its updates`() {
+        val d = Dedupe()
+        assertTrue(d.isNew(noti("phone")))
+        assertFalse(d.isNew(noti("watch", at = t0 + sec)))
+        assertFalse(d.isNew(noti("watch", at = t0 + 31 * sec)))
+        // also once the first is dismissed: the copy was never news of its own
+        d.forget("phone")
+        assertFalse(d.isNew(noti("watch", at = t0 + 3600 * sec)))
+    }
+
+    @Test
+    fun `two copies that come back at once after a dismissal get through once between them`() {
+        val d = Dedupe()
+        assertTrue(d.isNew(noti("phone")))
+        assertFalse(d.isNew(noti("watch", at = t0 + sec)))
+        d.forget("phone")
+        d.forget("watch")
+        assertFalse(d.isNew(noti("phone", at = t0 + 5 * sec)))
+        assertFalse(d.isNew(noti("watch", at = t0 + 6 * sec)))
+        assertTrue(d.isNew(noti("phone", at = t0 + 31 * sec)))
+        // the watch's next update only comes a window later: it was told with the phone's all the same
+        assertFalse(d.isNew(noti("watch", at = t0 + 90 * sec)))
+    }
+
+    // ------------------------------------------------------------------ seed --
+
+    @Test
+    fun `what a reconnect seeds is known, one that was waiting too`() {
+        val d = Dedupe()
+        assertTrue(d.isNew(noti()))
+        d.forget("a")
+        assertFalse(d.isNew(noti(at = t0 + 5 * sec)))
+        d.seed(listOf(noti(at = t0 + 5 * sec)))
+        assertFalse(d.isNew(noti(at = t0 + 90 * sec)))
     }
 
     @Test

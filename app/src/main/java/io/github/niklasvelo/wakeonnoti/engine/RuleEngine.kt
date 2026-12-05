@@ -62,7 +62,7 @@ object RuleEngine {
 
     /**
      * Dismissed or cancelled: what is remembered under this key goes, so the same words can be news
-     * again (a re-alert) - not within [Dedupe]'s window, though, except for a call.
+     * again (a re-alert) - once [Dedupe]'s window has passed, a call at once.
      */
     fun forget(key: String) {
         dedupe.forget(key)
