@@ -79,7 +79,8 @@ the policy current at the time, these are from memory:
   `AutoAiCleanup` (removes what 0.2.9 and older left on the phone, once).
 - `alarm/` - `AlarmService` (mediaPlayback FGS, alarm stream, vibration,
   auto-stop), `AlarmActivity` (full-screen over lock screen).
-- `actions/` - `Http`, `Webhook`.
+- `actions/` - `Http`, `Webhook`, `StrictJson` (whether a body template is JSON; no Android,
+  unit-tested. Not org.json: it reads unquoted words and ignores what follows the first value).
 - `update/Updater.kt` - check, download, sha256, PackageInstaller session.
 - `ui/` - plain screen stack in `MainActivity` (no nav library). `ContactChips` opens the system
   contact picker.

@@ -172,9 +172,15 @@ that fails you get a notification saying so. What it cannot fix from inside the 
 | Home Assistant webhook automation | `http://homeassistant.local:8123/api/webhook/<id>` | POST | default JSON |
 | Telegram bot | `https://api.telegram.org/bot<token>/sendMessage?chat_id=<id>&text={app}: {text}` | GET | – |
 
-In a body that starts with `{` or `[` the placeholders are JSON-escaped, so quotes in a
-message cannot break it; `Content-Type` is set for you unless you give one. Placeholders in
-the URL are URL-encoded. A failed call is retried once after 5 seconds; the result is in the log.
+A body that is a JSON object or array with its placeholders filled in is sent as
+`application/json`, and the placeholders are JSON-escaped, so quotes in a message cannot break
+it. Any other body, like ntfy's `{title}: {text}`, is plain text (`text/plain`) and goes out
+unescaped. This is decided by your template alone, tried with `0` in every placeholder: a
+placeholder without quotes (`{"count": {text}}`) counts as JSON too, but then the notification
+has to hold something that is JSON there, such as a number. A template with a slip in it (a
+trailing comma, single quotes) is not JSON and goes out as plain text. `Content-Type` is set
+for you unless you give one. Placeholders in the URL are URL-encoded. A failed call is retried
+once after 5 seconds; the result is in the log.
 
 ## Privacy
 

@@ -51,14 +51,30 @@ object Webhook {
         }.toMap().toMutableMap()
         var body: ByteArray? = null
         if (method != "GET") {
-            val json = a.body.trimStart().let { it.startsWith("{") || it.startsWith("[") }
-            // placeholders inside a JSON body are escaped, so a quote in a message cannot break it
-            body = fill(a.body, vars) { if (json) jsonEscape(it) else it }.toByteArray()
+            val filled = body(a.body, vars)
+            body = filled.text.toByteArray()
             if (headers.keys.none { it.equals("Content-Type", ignoreCase = true) }) {
-                headers["Content-Type"] = if (json) "application/json; charset=utf-8" else "text/plain; charset=utf-8"
+                headers["Content-Type"] = filled.contentType
             }
         }
         return "HTTP ${Http.request(url, method, headers, body).code}"
+    }
+
+    internal class Body(val text: String, val contentType: String)
+
+    /**
+     * The body to send. It is JSON if the template, with a test value in every placeholder, is a
+     * JSON object or array; how it starts says nothing, "{title}: {text}" is plain text. The test
+     * value is a number, which is JSON both inside quotes and without them. Only the template
+     * decides, so a rule sends the same type whatever the notification says.
+     */
+    internal fun body(template: String, vars: Map<String, String>): Body {
+        val json = StrictJson.isObjectOrArray(fill(template, vars) { "0" })
+        // placeholders inside a JSON body are escaped, so a quote in a message cannot break it
+        return Body(
+            fill(template, vars) { if (json) jsonEscape(it) else it },
+            if (json) "application/json; charset=utf-8" else "text/plain; charset=utf-8",
+        )
     }
 
     private fun fill(template: String, vars: Map<String, String>, encode: (String) -> String) =
