@@ -19,6 +19,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.os.bundleOf
@@ -103,22 +104,41 @@ class AlarmService : Service() {
             stopAlarm()
             return START_NOT_STICKY
         }
-        ServiceCompat.startForeground(
-            this, Notifications.ALARM_ID, notification(info),
+        AlarmStart(steps(info, startId)).start(info.autoStopMin, ringing = state.value != null)
+        return START_NOT_STICKY
+    }
+
+    private fun steps(info: AlarmInfo, startId: Int) = object : AlarmStart.Steps {
+        override fun foreground() = ServiceCompat.startForeground(
+            this@AlarmService, Notifications.ALARM_ID, notification(info),
             if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0,
         )
-        Notifications.cancelFallback(this)
-        val alreadyRinging = state.value != null
-        state.value = info
-        if (!alreadyRinging) {
-            acquireWakeLock()
+
+        override fun fallback(e: Exception) = refused(this@AlarmService, info, e)
+
+        override fun keepRinging(e: Exception) {
+            Log.w(TAG, "foreground refused for a second trigger; the ringing alarm goes on", e)
+        }
+
+        // stopSelf(startId), not stopSelf(): a start that came meanwhile still gets its turn
+        override fun end() {
+            stopSelf(startId)
+        }
+
+        override fun holdAwake(ms: Long) = this@AlarmService.holdAwake(ms)
+
+        override fun ring(first: Boolean) {
+            Notifications.cancelFallback(this@AlarmService)
+            state.value = info
+            if (!first) return
             startSound(info)
             if (info.vibrate) startVibration()
         }
-        // a second trigger while ringing restarts the auto-stop countdown
-        handler.removeCallbacks(autoStop)
-        if (info.autoStopMin > 0) handler.postDelayed(autoStop, info.autoStopMin * 60_000L)
-        return START_NOT_STICKY
+
+        override fun autoStop(ms: Long?) {
+            handler.removeCallbacks(autoStop)
+            if (ms != null) handler.postDelayed(autoStop, ms)
+        }
     }
 
     private fun notification(info: AlarmInfo) = NotificationCompat.Builder(this, Notifications.CH_ALARM)
@@ -151,38 +171,54 @@ class AlarmService : Service() {
         if (player == null) EventLog.error("Alarm: no playable sound found", "Pick a different sound in the rule")
     }
 
+    /** The sound rings without it; vibration failing must not take the alarm (and the listener's process) down. */
     private fun startVibration() {
-        val v = if (Build.VERSION.SDK_INT >= 31) {
-            getSystemService(VibratorManager::class.java).defaultVibrator
-        } else {
-            @Suppress("DEPRECATION")
-            getSystemService(Vibrator::class.java)
+        try {
+            val v = if (Build.VERSION.SDK_INT >= 31) {
+                getSystemService(VibratorManager::class.java).defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Vibrator::class.java)
+            }
+            val effect = VibrationEffect.createWaveform(longArrayOf(0, 800, 600), 0)
+            if (Build.VERSION.SDK_INT >= 33) {
+                v.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
+            } else {
+                @Suppress("DEPRECATION")
+                v.vibrate(effect, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
+            }
+            vibrator = v
+        } catch (e: Exception) {
+            Log.w(TAG, "cannot vibrate", e)
+            EventLog.error("Alarm: cannot vibrate", e.javaClass.simpleName)
         }
-        val effect = VibrationEffect.createWaveform(longArrayOf(0, 800, 600), 0)
-        if (Build.VERSION.SDK_INT >= 33) {
-            v.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
-        } else {
-            @Suppress("DEPRECATION")
-            v.vibrate(effect, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
-        }
-        vibrator = v
     }
 
-    private fun acquireWakeLock() {
-        wakeLock = getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WakeOnNoti:alarm")
-            .apply { acquire(60 * 60_000L) }
+    /**
+     * As long as the alarm may ring ([AlarmStart.wakeLockMs]); a second trigger renews it with its
+     * own length. Not reference-counted, so the one release in [stopAlarm] always lets go of it.
+     */
+    private fun holdAwake(ms: Long) {
+        try {
+            val lock = wakeLock ?: getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WakeOnNoti:alarm")
+                .apply { setReferenceCounted(false) }
+                .also { wakeLock = it }
+            lock.acquire(ms)
+        } catch (e: Exception) {
+            Log.w(TAG, "cannot take the wake lock", e)
+        }
     }
 
     private fun stopAlarm() {
         handler.removeCallbacks(autoStop)
         player?.runCatching { stop(); release() }
         player = null
-        vibrator?.cancel()
+        vibrator?.runCatching { cancel() }
         vibrator = null
         stream?.restore()
         stream = null
-        wakeLock?.takeIf { it.isHeld }?.release()
+        wakeLock?.runCatching { if (isHeld) release() }
         wakeLock = null
         state.value = null
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -209,12 +245,22 @@ class AlarmService : Service() {
                 ContextCompat.startForegroundService(c, intent)
             } catch (e: Exception) {
                 // Android 12+ refuses background foreground-service starts unless the app is
-                // exempt from battery optimization. Ring through a notification instead; opening
-                // it brings AlarmActivity up, which starts the real alarm from the foreground.
-                Log.w(TAG, "foreground start refused, using the fallback notification", e)
-                EventLog.error("Alarm started in fallback mode", "Turn off battery optimization for WakeOnNoti (see Settings)")
-                Notifications.fallbackAlarm(c, info)
+                // exempt from battery optimization
+                refused(c, info, e)
             }
+        }
+
+        /**
+         * Android refused the alarm's foreground service, here in [start] or at `startForeground`
+         * ([AlarmStart]): ring through the fallback notification instead. Opening it brings
+         * AlarmActivity up, which starts the real alarm from the foreground. Never throws: it runs
+         * in the notification listener's process.
+         */
+        private fun refused(c: Context, info: AlarmInfo, e: Exception) {
+            Log.w(TAG, "foreground service refused, ringing through the fallback notification", e)
+            val notificationsOn = runCatching { NotificationManagerCompat.from(c).areNotificationsEnabled() }.getOrDefault(true)
+            runCatching { EventLog.error("Alarm started in fallback mode", AlarmStart.refusedNote(e, notificationsOn)) }
+            runCatching { Notifications.fallbackAlarm(c, info) }.onFailure { Log.e(TAG, "the fallback notification failed too", it) }
         }
 
         fun stop(c: Context) {

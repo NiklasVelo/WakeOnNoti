@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.RingtoneManager
+import android.os.Build
 import androidx.core.app.NotificationCompat
 import io.github.niklasvelo.wakeonnoti.BuildConfig
 import io.github.niklasvelo.wakeonnoti.R
@@ -120,6 +121,12 @@ object Notifications {
         .setPriority(NotificationCompat.PRIORITY_MIN)
         .build()
 
+    /**
+     * Rings in place of AlarmService when Android refused its foreground service (AlarmService.refused):
+     * the fallback channel's alarm sound, repeated until it is opened or dismissed. Opening it starts
+     * the real alarm. Full screen only where allowed: from Android 14 on, the user can take that away
+     * (the system would show it as a heads-up notification then anyway).
+     */
     fun fallbackAlarm(c: Context, info: AlarmInfo) {
         val open = PendingIntent.getActivity(
             c, 2,
@@ -132,7 +139,7 @@ object Notifications {
             .setContentText(info.summary)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setFullScreenIntent(open, true)
+            .apply { if (canUseFullScreen(c)) setFullScreenIntent(open, true) }
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
@@ -141,6 +148,10 @@ object Notifications {
     }
 
     fun cancelFallback(c: Context) = c.getSystemService(NotificationManager::class.java).cancel(FALLBACK_ID)
+
+    /** USE_FULL_SCREEN_INTENT is granted at install up to Android 13; from 14 on the user (or Play) can take it away. */
+    private fun canUseFullScreen(c: Context): Boolean = Build.VERSION.SDK_INT < 34 ||
+        runCatching { c.getSystemService(NotificationManager::class.java).canUseFullScreenIntent() }.getOrDefault(true)
 
     fun updateAvailable(c: Context, version: String) = notify(c, INFO_ID, NotificationCompat.Builder(c, CH_INFO)
         .setSmallIcon(R.drawable.ic_stat_alarm)

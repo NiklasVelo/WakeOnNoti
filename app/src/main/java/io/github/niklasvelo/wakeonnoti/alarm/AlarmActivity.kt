@@ -74,7 +74,12 @@ class AlarmActivity : ComponentActivity() {
                     if (info != null) seen.value = true
                     else if (seen.value) finish()  // stopped (here, from the notification, or by auto-stop)
                 }
-                AlarmScreen(info, onStop = { AlarmService.stop(this@AlarmActivity) })
+                AlarmScreen(info, onStop = {
+                    val ringing = AlarmService.current.value != null
+                    AlarmService.stop(this@AlarmActivity)
+                    // refused even from here, so only the fallback notification rang: nothing will end this screen
+                    if (!ringing) finish()
+                })
             }
         }
     }

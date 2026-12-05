@@ -97,7 +97,8 @@ the policy current at the time, these are from memory:
   alarm, for the status list; only copied-in Android constants, unit-tested),
   `AutoAiCleanup` (removes what 0.2.9 and older left on the phone, once).
 - `alarm/` - `AlarmService` (mediaPlayback FGS, alarm stream, vibration,
-  auto-stop), `AlarmActivity` (full-screen over lock screen).
+  auto-stop), `AlarmStart` (an alarm's start: Android refusing the FGS, the wake lock's length;
+  no Android, unit-tested), `AlarmActivity` (full-screen over lock screen).
 - `actions/` - `Http`, `Webhook` (fills a rule's webhook into a `PendingCall`), `StrictJson` (whether a
   body template is JSON; no Android, unit-tested. Not org.json: it reads unquoted words and ignores
   what follows the first value), `Outbox` (the queue's rules: `PendingCall`, `Attempt`, `Delivery`
@@ -162,7 +163,11 @@ Debug builds also carry `DebugHooks` (src/debug, never in release): `adb shell a
 -a drop_listener -n <pkg>/io.github.niklasvelo.wakeonnoti.system.DebugHooks` unbinds the
 listener, `-a nudge` runs the nudge alone. Watch `dumpsys notification` ("Live notification
 listeners", "Snoozed notification listeners") and logcat `ListenerDoctor` /
-`NotificationManagerService$NotificationListeners`.
+`NotificationManagerService$NotificationListeners`. `-a alarm_slow_start` starts a test alarm and
+holds the main thread 8 s before the service gets it: `appops set <pkg> START_FOREGROUND deny`
+meanwhile makes Android refuse `startForeground` after it let `startForegroundService` through.
+Set before a rule fires, the same app op refuses `startForegroundService` itself;
+`appops set <pkg> USE_FULL_SCREEN_INTENT deny` takes the full-screen intent away (`default` gives it back).
 
 `cmd notification post` has no flag for ongoing, and the listener ignores this app's own
 notifications, so an ongoing one needs another app: a few lines calling `setOngoing(true)`, or
@@ -191,6 +196,29 @@ Offline: `svc wifi disable` and `svc data disable`.
   binds a notification listener like a foreground service. The fallback
   notification (`CH_FALLBACK`, FLAG_INSISTENT + full-screen intent) is for the
   devices where that does not hold.
+- **Android can also refuse at `startForeground`, after `startForegroundService` went through
+  (AutoAI task #1415).** Up to 0.4.1 only `startForegroundService` was guarded; a refusal in
+  `onStartCommand` (ForegroundServiceStartNotAllowedException from 12 on, on 15 also a mediaPlayback
+  FGS started from BOOT_COMPLETED; a SecurityException for an app op or, from 14 on, the type's
+  permission) ended the process, the listener with it. Now `AlarmStart` catches it: nothing ringing ->
+  the fallback notification, a log entry with the exception, `stopSelf(startId)`; an alarm ringing
+  already goes on. Read in AOSP 15 `ActiveServices.setServiceForegroundInnerLocked`: all of these are
+  thrown after `r.fgRequired = false`, so the stop does not bring `bringDownServiceLocked`'s "did not
+  then call startForeground" crash; only programming errors (null notification, a type not in the
+  manifest) come before it. The fallback gets its full-screen intent only where
+  `canUseFullScreenIntent()` (14+); AlarmActivity's Stop closes it when nothing rings (opened from the
+  fallback and refused again). Vibration failing is logged, not thrown.
+  **The wake lock** lasts the rule's auto-stop + 1 min (`AlarmStart.wakeLockMs`), 12 h at most and for
+  "ring until stopped" (it was a fixed hour); a second trigger renews it with its own minutes. It is
+  not reference-counted, or each renewal would add a count and the one release in `stopAlarm` would
+  leave it held. Verified on the emulator (2026-12-05, API 35, debug build, a second
+  AVD): a 1-minute rule took the lock and its auto-stop released it after 61 s; an unlimited alarm
+  re-triggered by that rule stopped 61 s later with one release; `alarm_slow_start` + the app op made
+  `startForeground` throw ("Foreground not allowed as per app op", after "Background started FGS:
+  Allowed ... PROC_STATE_BFGS"): same pid afterwards, no crash past the 10 s FGS timeout, service gone,
+  no wake lock, listener still live, fallback shown with full-screen intent; the app op set before a
+  rule fired: fallback without full-screen intent once USE_FULL_SCREEN_INTENT was denied; opened, the
+  activity showed "Alarm", Stop closed it and the fallback; Stop on an unlimited alarm released the lock.
 - **Dedupe must not use the notification's `when`.** `cmd notification post`
   (and many apps) refresh it on every in-place update, so an identical re-post
   rang again. Identity is key + title + text (+ newest message time for chats);
