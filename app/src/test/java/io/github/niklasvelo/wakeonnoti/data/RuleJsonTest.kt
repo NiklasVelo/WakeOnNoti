@@ -177,6 +177,20 @@ class RuleJsonTest {
         ).forEach { assertTrue(it, Config.isNewer(JSONObject(it))) }
     }
 
+    @Test
+    fun `the import dialog warns only about what applies`() {
+        val replaces = "This replaces your 2 rules and all settings with the 3 rules from the file."
+        val newer = "\n\nThe file is from a newer WakeOnNoti: what this version does not know is left out, " +
+            "so rules may behave differently. Update first to keep everything."
+        val over = "\n\nYour current settings file is from a newer WakeOnNoti: importing writes over it. " +
+            "A copy stays inside the app."
+
+        assertEquals(replaces, importQuestion(2, 3, fileIsNewer = false, ownIsNewer = false))
+        assertEquals(replaces + newer, importQuestion(2, 3, fileIsNewer = true, ownIsNewer = false))
+        assertEquals(replaces + over, importQuestion(2, 3, fileIsNewer = false, ownIsNewer = true))
+        assertEquals(replaces + newer + over, importQuestion(2, 3, fileIsNewer = true, ownIsNewer = true))
+    }
+
     /**
      * A version leaves a newer file alone only if that file's format says it is newer. So whoever adds
      * a field, an action type or an enum value raises Config.FORMAT - and then these lists.

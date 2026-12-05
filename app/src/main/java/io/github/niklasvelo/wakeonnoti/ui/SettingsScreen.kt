@@ -41,6 +41,7 @@ import io.github.niklasvelo.wakeonnoti.BuildConfig
 import io.github.niklasvelo.wakeonnoti.data.Config
 import io.github.niklasvelo.wakeonnoti.data.Credentials
 import io.github.niklasvelo.wakeonnoti.data.Store
+import io.github.niklasvelo.wakeonnoti.data.importQuestion
 import io.github.niklasvelo.wakeonnoti.engine.label
 import io.github.niklasvelo.wakeonnoti.system.Health
 import io.github.niklasvelo.wakeonnoti.system.ListenerDoctor
@@ -159,18 +160,7 @@ fun SettingsScreen(onBack: () -> Unit) {
         AlertDialog(
             onDismissRequest = { pendingImport = null },
             title = { Text("Import settings?") },
-            text = {
-                Text(
-                    listOfNotNull(
-                        "This replaces your ${config.rules.size} rules and all settings with the " +
-                            "${imported.rules.size} rules from the file.",
-                        "The file is from a newer WakeOnNoti: what this version does not know is left out, so rules " +
-                            "may behave differently. Update first to keep everything.".takeIf { newer },
-                        ("Your current settings file is from a newer WakeOnNoti too: importing writes over it. " +
-                            "A copy stays inside the app.").takeIf { fromNewer },
-                    ).joinToString("\n\n")
-                )
-            },
+            text = { Text(importQuestion(config.rules.size, imported.rules.size, newer, fromNewer)) },
             confirmButton = {
                 TextButton(onClick = {
                     val done = Store.importJson(text)

@@ -498,6 +498,11 @@ Offline: `svc wifi disable` and `svc data disable`.
     and enum values would still go, and `Credentials` would not see tokens in unknown places.
   - Not checked: the format of the copies (lastgood, restore), of `secrets.json` and of the webhook
     queue.
+  - Verified on the emulator (2026-12-05, API 35, debug build, a throwaway AVD): a format-2
+    config.json showed both cards and stayed byte for byte over a toggled rule; its export was the
+    same bytes; *Stay on this version* and an import each left the copy and a format-1 file. The
+    first dialog text put `takeIf` behind only half a joined string and read "so rules null" for
+    every ordinary import; hence `importQuestion`, which is unit-tested.
 - **AutoAI left in 0.3.0, and what 0.2.9 and older left behind goes at the first start.**
   Forwarding, AutoAI's inbox and its board moved to AutoAI's own phone app, in a private repo; their
   hard-won details are in its CLAUDE.md and in AutoAI's docs. Why the token had a vault
