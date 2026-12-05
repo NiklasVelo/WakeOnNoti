@@ -24,9 +24,11 @@ import java.util.concurrent.ConcurrentHashMap
 
 object Watchdog {
     internal const val TAG = "Watchdog"
+    // JobScheduler ids are the app's, not a class's: one id given twice replaces the other job.
+    // 1 this watchdog, 2 the webhook queue (actions/WebhookQueue), 3 the check after a disconnect.
     private const val JOB_ID = 1
     /** The one-shot check after a disconnect ([checkLater]). */
-    internal const val CHECK_JOB_ID = 2
+    internal const val CHECK_JOB_ID = 3
     private const val PERIOD_MS = 15 * 60 * 1000L
 
     fun schedule(c: Context) {

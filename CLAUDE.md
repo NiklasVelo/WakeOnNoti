@@ -218,7 +218,7 @@ Offline: `svc wifi disable` and `svc data disable`.
   background ones, ANR after 60 s (foreground: 10 s); read in AOSP `ActivityManagerService`,
   `UserController`, pm `BroadcastHelper`. The receiver ends as soon as the listener is live, else
   after the 15 s grace and the repair. A disconnect also schedules a one-shot job
-  (`Watchdog.checkLater`, id 2, >= 15 s), which wakes a frozen process. Scheduling an id whose job
+  (`Watchdog.checkLater`, id 3, >= 15 s), which wakes a frozen process. Scheduling an id whose job
   runs stops that job, hence the `getPendingJob` check. Android 8-13 hand BOOT_COMPLETED to one app's
   receiver after the other: there a hold delays the apps after ours, only when the listener is not
   bound within 15 s. Verified on the emulator (2026-12-05, API 35, debug build): job 1 forced right
@@ -399,7 +399,7 @@ Offline: `svc wifi disable` and `svc data disable`.
   - The file is `no_backup/webhook_queue.json`: it holds tokens, so it is outside every backup,
     deleted when nothing waits, and an unreadable one is deleted, not kept as a copy.
   - While the process lives, a timer on the sending thread sends; `WebhookJob` (JobScheduler id 2,
-    `Watchdog` has 1; persisted, NETWORK_TYPE_ANY, minimum latency = the next due time) sends when
+    `Watchdog` has 1 and 3; persisted, NETWORK_TYPE_ANY, minimum latency = the next due time) sends when
     it does not. Scheduling the id of a running job stops that job, so a run calls `jobFinished`
     before it schedules the next. **Network constraints need ACCESS_NETWORK_STATE** from targetSdk
     34 on (a normal permission, granted at install), as does the default network callback that
