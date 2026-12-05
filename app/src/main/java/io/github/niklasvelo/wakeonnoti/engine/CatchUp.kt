@@ -72,6 +72,16 @@ class CatchUp(
      */
     private val heldHere = HashSet<String>()
 
+    /**
+     * Whether a rule fits, by all of a notification but its key and time, under [judgedRules]: so that
+     * [heldBack] does not match re-posts again. A player's come every second, each pattern costs a
+     * thread, and one that is given up must not run twice on the same text ([PatternGuard]).
+     */
+    private val fitting = object : LinkedHashMap<NotiEvent, Boolean>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<NotiEvent, Boolean>?) = size > MAX_JUDGED
+    }
+    private var judgedRules: List<Rule> = emptyList()
+
     /** Rule id -> when it last fired. Read on first use. */
     private val cooldowns: MutableMap<String, Long> by lazy {
         val out = LinkedHashMap<String, Long>()
@@ -137,15 +147,30 @@ class CatchUp(
     @Synchronized
     fun gaveUp(e: NotiEvent) = remember(e)
 
+    /** What the rules made of [e]: whether one of [rules] fits it ([RuleVerdict.fits]). */
+    @Synchronized
+    fun judged(e: NotiEvent, rules: List<Rule>, fits: Boolean) {
+        if (rules != judgedRules) {
+            fitting.clear()
+            judgedRules = rules
+        }
+        fitting[e.copy(key = "", time = 0)] = fits
+    }
+
     /**
      * [e] was handed over and nothing fired: no news, or its call fired already. If a rule fits it,
      * it must not be caught up after a process death that took the newest stamp with it: it would
-     * ring then. Written once per key and content, however often it is posted.
+     * ring then. Written once per key and content, however often it is posted. The rules are asked
+     * only about what they have not [judged]; [gaveUp] hears as from [Matcher.whyNot].
      */
     @Synchronized
-    fun heldBack(e: NotiEvent, rules: List<Rule>) {
-        if (handled(e) || rules.none { it.enabled && Matcher.whyNot(it, e) == null }) return
-        if (remember(e)) heldHere += idOf(e)
+    fun heldBack(e: NotiEvent, rules: List<Rule>, gaveUp: (Rule, pattern: String, why: String) -> Unit = { _, _, _ -> }) {
+        if (handled(e)) return
+        val fits = fitting[e.copy(key = "", time = 0)]?.takeIf { rules == judgedRules }
+            ?: rules.any { rule ->
+                rule.enabled && Matcher.whyNot(rule, e) { pattern, why -> gaveUp(rule, pattern, why) } == null
+            }.also { judged(e, rules, it) }
+        if (fits && remember(e)) heldHere += idOf(e)
     }
 
     /** Whether [e] with this key and this content fired already, was given up or held back. */
@@ -184,6 +209,7 @@ class CatchUp(
         const val MAX_AGE_MS = 30 * 60_000L
         const val MAX_HANDLED = 50
         const val MAX_RULES = 100
+        const val MAX_JUDGED = 100
         const val KEY_LIVE = "listenerLiveUntil"
         const val KEY_HANDLED = "handledRecently"
         const val KEY_COOLDOWNS = "rulesFiredAt"

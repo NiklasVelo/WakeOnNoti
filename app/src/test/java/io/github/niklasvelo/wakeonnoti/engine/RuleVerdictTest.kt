@@ -3,7 +3,9 @@ package io.github.niklasvelo.wakeonnoti.engine
 import io.github.niklasvelo.wakeonnoti.data.Rule
 import io.github.niklasvelo.wakeonnoti.data.Stamps
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** What RuleEngine asks about every rule: does it fire, and if not, why. Above all the cooldown. */
@@ -33,6 +35,18 @@ class RuleVerdictTest {
     fun `why a rule does not fit comes before its cooldown`() {
         assertEquals("its words are not in it", why(minute, noti("hello"), lastFired = t0))
         assertEquals("another app", why(minute.copy(apps = listOf("org.example.mail")), noti(), lastFired = t0))
+    }
+
+    @Test
+    fun `a rule fits when it fires or only holds back what it fired for`() {
+        val calls = CallTracker()
+        val call = noti("wake: incoming call", category = NotiEvent.CATEGORY_CALL)
+        calls.fired(rule.id, call)
+        assertTrue(RuleVerdict.fits(why(rule, noti())))
+        assertTrue(RuleVerdict.fits(why(minute, noti(), lastFired = t0)))
+        assertTrue(RuleVerdict.fits(why(rule, call, calls)))
+        assertFalse(RuleVerdict.fits(why(rule.copy(enabled = false), noti())))
+        assertFalse(RuleVerdict.fits(why(rule, noti("hello"))))
     }
 
     // -------------------------------------------------------------- cooldown --

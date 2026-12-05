@@ -73,8 +73,10 @@ object RuleEngine {
     /** [caughtUp]: it came while the listener was disconnected, and its [NotiEvent.time] is its post time. */
     fun onNotification(context: Context, e: NotiEvent, caughtUp: Boolean = false) {
         answered(context, e)
-        if (!dedupe.isNew(e)) return catchUp.heldBack(e, Store.rules)
-        val verdicts = Store.rules.map { it to verdict(it, e) }
+        val rules = Store.rules
+        if (!dedupe.isNew(e)) return heldBack(e, rules)
+        val verdicts = rules.map { it to verdict(it, e) }
+        catchUp.judged(e, rules, verdicts.any { RuleVerdict.fits(it.second) })
         if (Store.settings.logNotifications) {
             // a call also says what it carried and what each rule made of it: no other way to see
             // what a phone app (Samsung's, WhatsApp) really sends, and why a rule did not fire
@@ -86,13 +88,17 @@ object RuleEngine {
         }
         val fits = verdicts.filter { it.second == null }
         // a call updates its notification while it rings: it may have fired already, under other words
-        if (fits.isEmpty() && e.isCall) catchUp.heldBack(e, Store.rules)
+        if (fits.isEmpty() && e.isCall) heldBack(e, rules)
         fits.forEach { (rule, _) ->
             calls.fired(rule.id, e)
             catchUp.fired(rule.id, e, e.time)
             fire(context, rule, e, caughtUp = caughtUp)
         }
     }
+
+    /** Nothing fired: what a rule fits is remembered for a next process ([CatchUp.heldBack]). */
+    private fun heldBack(e: NotiEvent, rules: List<Rule>) =
+        catchUp.heldBack(e, rules) { rule, pattern, why -> patternGivenUp(rule, e, pattern, why) }
 
     /**
      * Null when [rule] fires for [e], else why not ([RuleVerdict]). The last firing comes from

@@ -83,7 +83,9 @@ class CatchUpTest {
 
         private fun handle(e: NotiEvent) {
             if (!dedupe.isNew(e)) return catchUp.heldBack(e, rules)
-            val fits = rules.filter { r -> RuleVerdict.whyNot(r, e, calls) { catchUp.lastFired(it) } == null }
+            val verdicts = rules.map { r -> r to RuleVerdict.whyNot(r, e, calls) { catchUp.lastFired(it) } }
+            catchUp.judged(e, rules, verdicts.any { RuleVerdict.fits(it.second) })
+            val fits = verdicts.filter { it.second == null }.map { it.first }
             if (fits.isEmpty() && e.isCall) catchUp.heldBack(e, rules)
             fits.forEach { r ->
                 calls.fired(r.id, e)
@@ -338,6 +340,24 @@ class CatchUpTest {
         c.heldBack(e, listOf(wake.copy(enabled = false), wake.copy(apps = listOf("org.example.other"))))
         assertFalse(c.handled(e))
         c.heldBack(e, listOf(wake))
+        assertTrue(c.handled(e))
+    }
+
+    @Test
+    fun `what the rules have judged is not matched again, until they change`() {
+        val c = catchUpOn(MapState()) { t0 }
+        val e = noti("a", "wake up", t0)
+        val rules = listOf(wake)
+        // told here that none fits, so that one asked again would show
+        c.judged(e, rules, fits = false)
+        c.heldBack(e.copy(time = t0 + 1_000), rules)
+        c.heldBack(e.copy(key = "b"), rules)
+        assertFalse(c.handled(e))
+        assertFalse(c.handled(e.copy(key = "b")))
+        // another content is asked, and so is everything once the rules are others
+        c.heldBack(e.copy(text = "wake up now"), rules)
+        assertTrue(c.handled(e.copy(text = "wake up now")))
+        c.heldBack(e, listOf(wake.copy(cooldownSec = 60)))
         assertTrue(c.handled(e))
     }
 

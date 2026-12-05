@@ -7,6 +7,12 @@ import io.github.niklasvelo.wakeonnoti.data.Rule
  * [RuleEngine] asks about every rule. No Android in here, so tests reach it.
  */
 object RuleVerdict {
+    private const val FIRED_ALREADY = "fired for this call already"
+    private const val COOLDOWN = "cooldown"
+
+    /** Whether the rule of this verdict fits the notification: it fires, or has fired and holds back. */
+    fun fits(verdict: String?) = verdict == null || verdict == FIRED_ALREADY || verdict == COOLDOWN
+
     /**
      * Null when [rule] fires for [e], else why not, in a few words for the log. [lastFired] says
      * when the rule of an id last fired; it is asked only for a rule with a cooldown. [gaveUp] goes
@@ -21,8 +27,8 @@ object RuleVerdict {
     ): String? {
         if (!rule.enabled) return "off"
         Matcher.whyNot(rule, e, gaveUp)?.let { return it }
-        if (calls.firedBefore(rule.id, e)) return "fired for this call already"
-        if (coolingDown(rule, e.time, lastFired)) return "cooldown"
+        if (calls.firedBefore(rule.id, e)) return FIRED_ALREADY
+        if (coolingDown(rule, e.time, lastFired)) return COOLDOWN
         return null
     }
 

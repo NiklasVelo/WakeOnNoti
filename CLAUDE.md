@@ -407,7 +407,9 @@ Offline: `svc wifi disable` and `svc data disable`.
   `handledRecently` (`CatchUp.heldBack`). Only the next process reads those entries: the running one
   has the exact stamp, and `Dedupe` may still let a waiting one through (#1430). A cooldown needs no
   entry, it is judged by the post time again - so new words every second under a cooldown write
-  nothing. Accepted: after a kill, what was seen live in that last minute, still shows and has no
+  nothing. `heldBack` does not match re-posts again: it reuses what the rules said of the news
+  (`CatchUp.judged`), as each pattern run costs a thread, and a given-up one run twice on the same
+  text would use up both of `PatternGuard`'s slots. Accepted: after a kill, what was seen live in that last minute, still shows and has no
   entry counts as "came while disconnected" in the log; with an outage over 30 min a cooldown-held
   one would be logged as missed; a rule added or changed in that minute can fire for it.
   Unit-tested (`StampsTest`, `CatchUpTest`), not run on a device.
