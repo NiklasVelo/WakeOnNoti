@@ -436,7 +436,7 @@ private fun WebhookFields(a: RuleAction.Webhook, rule: Rule, onChange: (RuleActi
     TextButton(
         enabled = a.url.startsWith("http"),
         onClick = {
-            Webhook.send(a, rule.label, sample(context, rule)) {
+            Webhook.test(a, rule.label, sample(context, rule)) {
                 context.toast("Webhook: $it")
             }
         },

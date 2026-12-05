@@ -5,42 +5,45 @@ import io.github.niklasvelo.wakeonnoti.data.LogKind
 import io.github.niklasvelo.wakeonnoti.data.RuleAction
 import io.github.niklasvelo.wakeonnoti.engine.NotiEvent
 import org.json.JSONObject
-import java.io.IOException
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.Executors
 
 object Webhook {
     val METHODS = listOf("POST", "GET", "PUT")
     const val PLACEHOLDERS = "{rule} {app} {package} {title} {text} {time}"
 
-    private val pool = Executors.newFixedThreadPool(2)
+    private val tester = Executors.newSingleThreadExecutor()
     private val placeholder = Regex("\\{(rule|app|package|title|text|time)\\}")
 
-    fun send(a: RuleAction.Webhook, rule: String, e: NotiEvent, onResult: ((String) -> Unit)? = null) {
-        pool.execute {
-            val vars = mapOf(
-                "rule" to rule, "app" to e.appName, "package" to e.pkg, "title" to e.title, "text" to e.text,
-                "time" to SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).format(Date(e.time)),
-            )
-            val result = try {
-                call(a, vars)
-            } catch (first: IOException) {
-                // one retry: the phone may just be waking up from doze with no network yet
-                Thread.sleep(5_000)
-                runCatching { call(a, vars) }.getOrElse { "failed: ${it.message ?: it}" }
-            } catch (ex: Exception) {
-                "failed: ${ex.message ?: ex}"
-            }
-            val ok = result.startsWith("HTTP 2") || result.startsWith("HTTP 3")
-            EventLog.add(if (ok) LogKind.INFO else LogKind.ERROR, "Webhook for \"$rule\": $result", a.url)
-            onResult?.invoke(result)
+    /**
+     * Fires [a] for [e]. It goes into [WebhookQueue], which sends it at once and, if it does not
+     * get through, again later, also after the app was closed or the phone restarted.
+     */
+    fun send(a: RuleAction.Webhook, rule: String, e: NotiEvent) {
+        WebhookQueue.add(prepare(a, rule, e, System.currentTimeMillis()))
+    }
+
+    /** The editor's "Send test": one attempt, now, and [onResult] gets its result. Never retried. */
+    fun test(a: RuleAction.Webhook, rule: String, e: NotiEvent, onResult: (String) -> Unit) {
+        tester.execute {
+            val call = prepare(a, rule, e, System.currentTimeMillis())
+            val attempt = WebhookQueue.attempt(call)
+            val ok = attempt.verdict == Delivery.Verdict.DELIVERED
+            EventLog.add(if (ok) LogKind.INFO else LogKind.ERROR, "Test webhook for \"$rule\": ${attempt.result}", call.server)
+            onResult(attempt.result)
         }
     }
 
-    private fun call(a: RuleAction.Webhook, vars: Map<String, String>): String {
+    /** The call as it goes out, and as the queue keeps it: placeholders filled, Content-Type set. */
+    internal fun prepare(a: RuleAction.Webhook, rule: String, e: NotiEvent, now: Long): PendingCall {
+        val vars = mapOf(
+            "rule" to rule, "app" to e.appName, "package" to e.pkg, "title" to e.title, "text" to e.text,
+            "time" to SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).format(Date(e.time)),
+        )
         val method = a.method.uppercase().takeIf { it in METHODS } ?: "POST"
         val url = fill(a.url.trim(), vars) { URLEncoder.encode(it, "UTF-8") }
         val headers = a.headers.lines().mapNotNull { line ->
@@ -49,15 +52,18 @@ object Webhook {
                 parts[0].trim() to fill(parts[1].trim(), vars) { it.replace('\r', ' ').replace('\n', ' ') }
             } else null
         }.toMap().toMutableMap()
-        var body: ByteArray? = null
+        var body: String? = null
         if (method != "GET") {
             val filled = body(a.body, vars)
-            body = filled.text.toByteArray()
+            body = filled.text
             if (headers.keys.none { it.equals("Content-Type", ignoreCase = true) }) {
                 headers["Content-Type"] = filled.contentType
             }
         }
-        return "HTTP ${Http.request(url, method, headers, body).code}"
+        return PendingCall(
+            id = UUID.randomUUID().toString(), rule = rule, url = url, method = method,
+            headers = headers.toList(), body = body, created = now,
+        )
     }
 
     internal class Body(val text: String, val contentType: String)

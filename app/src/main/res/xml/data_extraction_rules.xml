@@ -9,6 +9,8 @@
     - shared_prefs/state.xml is this phone's own state: whether notification access was ever
       granted here (the doctor reports its loss), the update check.
     - log.json: this phone's history.
+    - no_backup/webhook_queue.json (webhooks still to be sent, with their tokens): Android never
+      backs up no_backup/ at all.
     Android applies these rules again when it restores, so a backup made by an older version
     (which had all of it) restores only config.json as well.
 -->

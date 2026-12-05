@@ -43,7 +43,8 @@ with an **Install update** button, and your rules and settings are kept.
     preview while you set it) or at the phone's alarm volume; your volume setting is put
     back afterwards
   - **Webhook** – GET/POST/PUT to any URL with your own headers and body;
-    `{rule} {app} {package} {title} {text} {time}` are filled in
+    `{rule} {app} {package} {title} {text} {time}` are filled in. One that does not get through
+    is sent again later, for up to 24 hours ([delivery](#webhook-examples))
 - **Log** – every incoming notification (kept only on the phone) and every rule that
   fired. A call also lists what its notification carried and what each rule made of it. Tap an
   entry to see all of it, long-press to copy it, *+ Rule* builds a rule from a notification.
@@ -187,15 +188,29 @@ unescaped. This is decided by your template alone, tried with `0` in every place
 placeholder without quotes (`{"count": {text}}`) counts as JSON too, but then the notification
 has to hold something that is JSON there, such as a number. A template with a slip in it (a
 trailing comma, single quotes) is not JSON and goes out as plain text. `Content-Type` is set
-for you unless you give one. Placeholders in the URL are URL-encoded. A failed call is retried
-once after 5 seconds; the result is in the log.
+for you unless you give one. Placeholders in the URL are URL-encoded.
+
+**Delivery.** A webhook that does not get through is kept and sent again, also after the app was
+closed or the phone restarted. Without a connection, or when the server answers 429 (too many
+requests) or 5xx (a server error), it is tried again after 5 s, 10 s, 20 s and so on, at most
+10 minutes apart, and never sooner than the server asks (`Retry-After`). Without any network
+nothing is tried: it goes out as soon as there is one again. Any other answer would only come
+again, so it is not repeated: 4xx such as 401 or 404 (check the URL and the token), or a redirect
+Android does not follow, such as from `http://` to `https://` (use the address it points to). A
+server that is down gets one call at a time; the others wait and follow oldest first once it is
+back. A webhook is dropped after 24 hours, and the oldest also makes room when 100 are waiting; the
+log says so. The log shows only the server (`https://host:port`), never the rest of the URL, the
+headers or the body. A server that answered too late may get a call twice. *Send test* in the
+editor tries once, right away, and only shows the result.
 
 ## Privacy
 
 Nothing leaves the phone unless one of *your* rules sends it (webhook). The log and the
 settings live in the app's private storage. A contact you pick into a rule (its name, the
 number you picked and Android's key for it) is part of that rule, so it is also in your exports
-and in Android's backup of the rules. WakeOnNoti cannot read any other contact. The only other network request is the update
+and in Android's backup of the rules. WakeOnNoti cannot read any other contact. Webhooks still
+waiting to be sent are kept in the app's private storage, outside Android's backup, until they got
+through or were dropped (24 hours at most). The only other network request is the update
 check against this repository.
 
 ## Building

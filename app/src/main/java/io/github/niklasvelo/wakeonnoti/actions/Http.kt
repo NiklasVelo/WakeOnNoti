@@ -8,7 +8,8 @@ import java.net.URL
 
 /** Blocking HTTP on HttpURLConnection - callers are already on worker threads. */
 object Http {
-    class Response(val code: Int, val body: String)
+    /** [retryAfter]: the Retry-After header, if the server sent one. */
+    class Response(val code: Int, val body: String, val retryAfter: String? = null)
 
     private const val TIMEOUT_MS = 15_000
     private val userAgent = "WakeOnNoti/${BuildConfig.VERSION_NAME}"
@@ -34,7 +35,7 @@ object Http {
             val code = c.responseCode
             val text = (if (code >= 400) c.errorStream else c.inputStream)
                 ?.bufferedReader()?.use { it.readText() }.orEmpty()
-            return Response(code, text)
+            return Response(code, text, c.getHeaderField("Retry-After"))
         } finally {
             c.disconnect()
         }

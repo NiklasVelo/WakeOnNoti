@@ -92,8 +92,11 @@ the policy current at the time, these are from memory:
   `AutoAiCleanup` (removes what 0.2.9 and older left on the phone, once).
 - `alarm/` - `AlarmService` (mediaPlayback FGS, alarm stream, vibration,
   auto-stop), `AlarmActivity` (full-screen over lock screen).
-- `actions/` - `Http`, `Webhook`, `StrictJson` (whether a body template is JSON; no Android,
-  unit-tested. Not org.json: it reads unquoted words and ignores what follows the first value).
+- `actions/` - `Http`, `Webhook` (fills a rule's webhook into a `PendingCall`), `StrictJson` (whether a
+  body template is JSON; no Android, unit-tested. Not org.json: it reads unquoted words and ignores
+  what follows the first value), `Outbox` (the queue's rules: `PendingCall`, `Attempt`, `Delivery`
+  with backoff, verdict per status, Retry-After, limits, log texts; no Android, unit-tested),
+  `WebhookQueue` (the file, the sending thread, the timer, `WebhookJob`, the network callback).
 - `update/Updater.kt` - check, download, sha256, PackageInstaller session.
 - `ui/` - plain screen stack in `MainActivity` (no nav library). `ContactChips` opens the system
   contact picker.
@@ -151,6 +154,14 @@ locally (`scripts/phone_e2e/server.ps1` there sets test tokens and a temp folder
 a webhook to `http://10.0.2.2:18485/api/notify` with the header `X-AutoAI-Token: e2e-notify-token`
 (the emulator reaches the PC's 127.0.0.1 as `10.0.2.2`). The server answers 503 until the target
 device has polled once. Nothing touches the live instance, its memory or the real server.
+
+**The webhook queue:** a few lines of Python's `http.server` on the PC that answer from a list
+(503, 429 with Retry-After, then 200) and log what came, reached as `http://10.0.2.2:<port>`. The
+queue is `run-as <pkg> cat no_backup/webhook_queue.json`, the job `dumpsys jobscheduler | grep -A40
+"u0a<uid>/2: "` (constraints, latency), the attempts logcat `WebhookQueue`. To end the process with
+the job left in place: `cmd notification disallow_listener ...` (or nothing binds it again at once),
+then `run-as <pkg> kill -9 <pid>`. **Not `am force-stop`**: it cancels the app's jobs as well.
+Offline: `svc wifi disable` and `svc data disable`.
 
 ## Hard-won details
 
@@ -349,5 +360,37 @@ device has polled once. Nothing touches the live instance, its memory or the rea
   prefix cannot match such a call. `Ranking.hasSensitiveContent()` is not public in API 35; the log
   shows the text. Only a system or role permission gets the real content: a CallScreeningService (call
   screening role) would see unknown callers' numbers - not built.
+- **Webhooks go through a queue (task #1404, after 0.4.1).** Before, a call failing with an
+  exception was tried once more after 5 s; a 503 (AutoAI's `/api/notify` answers that until its
+  device has polled) or the process ending lost it. Now `Webhook.prepare` makes the finished call
+  (URL, method, headers with Content-Type, body; #1405's JSON-or-text decision unchanged), and
+  `WebhookQueue` saves it before the first attempt. Retried: no connection (IOException, but not
+  MalformedURL/Protocol), 429, 5xx, no valid status; backoff 5 s doubling to 10 min, Retry-After
+  (seconds or HTTP date) as a lower bound. Given up: other 4xx, and 3xx (what HttpURLConnection did
+  not follow, http<->https or a 307/308 for POST, never arrived; up to 0.4.1 that logged as
+  success). No connection, 429 and 502-504 (and any Retry-After) pause the whole server
+  (scheme://host:port) so it gets one call per pause and the rest follow oldest first; a 500 holds
+  up only its own call, so one body the server chokes on does not block the others. At most 100
+  waiting (the oldest is dropped) and 24 h from queuing; drops are logged grouped by reason. The log
+  shows the server only, never path, query, headers or body (`Delivery.report`, tested).
+  - The file is `no_backup/webhook_queue.json`: it holds tokens, so it is outside every backup,
+    deleted when nothing waits, and an unreadable one is deleted, not kept as a copy.
+  - While the process lives, a timer on the sending thread sends; `WebhookJob` (JobScheduler id 2,
+    `Watchdog` has 1; persisted, NETWORK_TYPE_ANY, minimum latency = the next due time) sends when
+    it does not. Scheduling the id of a running job stops that job, so a run calls `jobFinished`
+    before it schedules the next. **Network constraints need ACCESS_NETWORK_STATE** from targetSdk
+    34 on (a normal permission, granted at install), as does the default network callback that
+    sends as soon as a network is back.
+  - Offline (`activeNetwork` null or without INTERNET; not "validated", a LAN webhook works on a
+    Wi-Fi without internet) nothing is tried and no attempt counts.
+  - Delivery is at least once: a timeout after the server took the call sends it again.
+  - The editor's *Send test* (`Webhook.test`) does not queue: one attempt, its result in a toast.
+  Verified on the emulator (2026-12-05, API 35, a second AVD beside a running `umai_test`, a local
+  test server): 503, 503, 429 with Retry-After 8 s, 200 came at 0, 5, 15 and 35 s, the log said
+  "will retry" once and "Got through on attempt 4"; a process killed after a 503 with Retry-After
+  20 s (listener disallowed) was started again by the job and delivered once; offline the call
+  waited with 0 attempts, the job waiting for CONNECTIVITY, and went out within a second of the
+  network coming back; a 404 was sent once and given up; the queue file was gone afterwards, the job
+  cancelled, and `log.json` held none of the URL's path, query or the Authorization header.
 - **local.properties needs escaped backslashes** (`sdk.dir=D\:\\Android\\sdk`);
   an unescaped path fails with a German "Syntax für den Dateinamen" IOException.
