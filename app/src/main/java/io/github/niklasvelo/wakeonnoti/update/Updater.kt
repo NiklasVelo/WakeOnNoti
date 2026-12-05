@@ -211,6 +211,8 @@ object Updater {
                 }
                 prompt = null
                 mutableState.value = State.Installing(release)
+                // an update without a prompt ends this process during the install
+                EventLog.flush(waitMs = 2_000)
                 Installer.install(app, apk) { id -> watch.started(id, now()) }
                 armTimer(app)
             } catch (e: Exception) {

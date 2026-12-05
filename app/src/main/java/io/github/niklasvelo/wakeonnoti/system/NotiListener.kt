@@ -52,6 +52,12 @@ class NotiListener : NotificationListenerService() {
         if (instance === this) instance = null
         Health.onDisconnected()
         ListenerDoctor.onDisconnected()
+        EventLog.flush()  // the process may now go without another word: the log waits for nothing
+    }
+
+    override fun onDestroy() {
+        EventLog.flush()  // as in onListenerDisconnected, should Android unbind without it
+        super.onDestroy()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {

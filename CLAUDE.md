@@ -78,7 +78,8 @@ the policy current at the time, these are from memory:
   `AutoAiLeftovers.kt` (what 0.2.9 and older left behind, no Android in it, unit-tested),
   `Credentials.kt` (a webhook's passwords and tokens: the http:// warning, masking for logs, the markers
   in config.json and exports; no Android, unit-tested),
-  `EventLog.kt` (filesDir/log.json, newest first, 200 entries), `Stamps.kt` (the times every
+  `EventLog.kt` (filesDir/log.json, newest first, 200 entries), `LogWrites.kt` (when log.json is written:
+  in batches; no Android, unit-tested), `Stamps.kt` (the times every
   notification moves, written at most once a minute; no Android, unit-tested), `Moment.kt` (a moment by
   the wall clock, the clock since boot and the boot number, how long ago it was, and the same moment on
   today's clocks; no Android, unit-tested).
@@ -601,6 +602,27 @@ Offline: `svc wifi disable` and `svc data disable`.
   entry counts as "came while disconnected" in the log; with an outage over 30 min a cooldown-held
   one would be logged as missed; a rule added or changed in that minute can fire for it.
   Unit-tested (`StampsTest`, `CatchUpTest`), not run on a device.
+- **log.json is written in batches (AutoAI task #1432).** Each write rewrites the whole file (200
+  entries) through `AtomicFile`. Up to 0.4.1 every entry brought one within 3 s, so with "Log incoming
+  notifications" on (the default), a music player that changes its notification every few seconds had
+  it written every 3 s. Now `LogWrites` decides:
+  - An entry that only says a notification came: within 3 s if the last write was a minute ago or
+    more, else a minute after that write, with whatever came meanwhile. A stream of them is one write
+    a minute; a single one goes out as quickly as before.
+  - Any other entry (fired, error, info): within 3 s, and it takes the waiting ones along.
+  - `EventLog.flush`: at once. The log screen reads the memory, so it always shows every entry.
+  - **Flushed** where the process may end without another word: `NotiListener.onListenerDisconnected`
+    and `onDestroy`; `App.onTrimMemory` (the app leaving the screen is UI_HIDDEN); a crash (the default
+    uncaught exception handler waits up to 1 s for the write, then hands on to Android's); the updater
+    before it commits an install (waits up to 2 s: an update without a prompt kills the process).
+    Notification entries come only through the bound listener, and the process holds no other
+    component; without the listener it is cached and frozen 10 s later.
+  - **Accepted:** a process killed outright while the listener is bound (force stop, `adb install`, the
+    system short of memory: no callback) loses the notification entries of up to the last minute, the
+    other kinds up to 3 s, as before.
+  - The timer waits by System.nanoTime, the executor's own clock, which stops in deep sleep: a waiting
+    entry may wait for the phone to wake up. It is in memory meanwhile.
+  - A write takes every entry added before it starts; one added while it runs gets a write of its own.
 - **Compose text needs a Surface.** AlarmActivity drew a bare Column with a
   background, and all text came out black on black (LocalContentColor default).
 - **No BOM in JSON or .env.** Windows PowerShell 5.1 `Set-Content -Encoding utf8`

@@ -10,7 +10,6 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 
 enum class LogKind { NOTIFICATION, FIRED, INFO, ERROR }
 
@@ -27,14 +26,19 @@ data class LogEntry(
  * What the listener saw and what the rules did. This is the first place to look
  * when an alarm did not fire: no NOTIFICATION entry means Android never delivered
  * it; an entry without a FIRED line means no rule matched.
- * Kept on the device only (filesDir/log.json), newest first.
+ * Kept on the device only (filesDir/log.json), newest first. Held in memory and written in batches
+ * ([LogWrites]): what the app shows is the memory, so it is always current.
  */
 object EventLog {
     private const val MAX = 200
     private lateinit var file: AtomicFile
     private val io = Executors.newSingleThreadScheduledExecutor()
-    private val saveQueued = AtomicBoolean(false)
     private val state = MutableStateFlow<List<LogEntry>>(emptyList())
+    private val writes = LogWrites(
+        now = { System.nanoTime() / 1_000_000 },  // the clock the executor waits by
+        schedule = { delayMs, run -> io.schedule(run, delayMs, TimeUnit.MILLISECONDS) },
+        write = ::save,
+    )
     val entries: StateFlow<List<LogEntry>> = state
 
     fun init(context: Context) {
@@ -60,10 +64,7 @@ object EventLog {
     fun add(kind: LogKind, title: String, text: String = "", pkg: String = "") {
         val entry = LogEntry(System.currentTimeMillis(), kind, title, text.take(2000), pkg)
         state.update { (listOf(entry) + it).take(MAX) }
-        // notifications can arrive in bursts: coalesce writes to one per 3 s
-        if (saveQueued.compareAndSet(false, true)) {
-            io.schedule({ saveQueued.set(false); save() }, 3, TimeUnit.SECONDS)
-        }
+        writes.added(kind)
     }
 
     fun info(title: String, text: String = "") = add(LogKind.INFO, title, text)
@@ -71,7 +72,23 @@ object EventLog {
 
     fun clear() {
         state.value = emptyList()
-        io.execute { save() }
+        writes.changed()
+    }
+
+    /**
+     * Writes what waits now, on the log's own thread: for the moments after which the process may end
+     * without another word ([LogWrites]). [waitMs]: how long to wait for that write, for a caller that
+     * ends the process itself. Never throws.
+     */
+    fun flush(waitMs: Long = 0) {
+        if (!::file.isInitialized) return
+        try {
+            writes.flush()
+            // the thread runs what is due in order: once this has run, so has the write
+            if (waitMs > 0) io.submit {}.get(waitMs, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+            // not written in time, or interrupted: the caller goes on all the same
+        }
     }
 
     private fun save() {

@@ -14,6 +14,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         EventLog.init(this)  // first: Store reports there what it took out of an old config, or could not read
+        flushLogOnCrash()
         Store.init(this)
         WebhookQueue.init(this)  // after the log: it reports there what it dropped
         Notifications.createChannels(this)
@@ -22,5 +23,23 @@ class App : Application() {
         ListenerDoctor.start(this)
         Watchdog.schedule(this)
         KeepAliveService.sync(this)
+    }
+
+    /**
+     * The app left the screen (UI_HIDDEN), or memory is short: with neither the listener nor a job
+     * holding it, the process is frozen 10 s later and may be killed while frozen. The log goes first.
+     */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        EventLog.flush()
+    }
+
+    /** A crash ends the process: what the log still holds goes out first, then Android's handler. */
+    private fun flushLogOnCrash() {
+        val android = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, e ->
+            EventLog.flush(waitMs = 1_000)
+            android?.uncaughtException(thread, e)
+        }
     }
 }
