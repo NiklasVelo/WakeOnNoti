@@ -140,6 +140,14 @@ A made-up token in a test is put together from parts (`"123456789:" + "AAHk..."`
 GitHub's push protection on, which takes a Slack, Discord or Telegram token written in one piece
 for a real one and rejects the push, for every commit in it.
 
+**CI** (`.github/workflows/ci.yml`, AutoAI task #1417): every push and pull request runs
+`./gradlew testDebugUnitTest lintDebug` on GitHub's `ubuntu-latest` with Temurin 17, without
+signing key or secrets. A failed run keeps the test and lint reports as its artifact
+`test-and-lint-reports`. It runs on Linux, so a test must not count on Windows; `gradlew` stays
+executable in git (mode 100755). The actions are pinned to a commit: an update puts in the new
+commit and its tag in the comment. `setup-gradle` keeps `cache-provider: basic`, as its default
+cache is proprietary and under Gradle's terms of use.
+
 Emulator `umai_test` (API 35) boots headless:
 `D:\Android\sdk\emulator\emulator -avd umai_test -no-window -no-audio`.
 Grant access with `adb shell cmd notification allow_listener <pkg>/io.github.niklasvelo.wakeonnoti.system.NotiListener`,

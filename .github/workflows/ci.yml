@@ -1,0 +1,47 @@
+# Unit tests and lint on every push and pull request. Debug variant only, so no signing key and no
+# secrets: app/build.gradle looks for the release key on the owner's PC, which is not there here.
+# Actions are pinned to a commit, like the build's dependencies are locked; the tag is in the comment.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-lint:
+    name: Unit tests and lint
+    # brings the Android SDK with it (ANDROID_HOME)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # 17: what the Android Gradle plugin 8 needs and what app/build.gradle compiles for
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # Caches the Gradle user home and checks the wrapper JAR against Gradle's published checksums.
+      # basic: the open-source cache. The default one is proprietary, under Gradle's own terms of use.
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+
+      # --continue: lint still runs when a test fails, so one run reports both
+      - run: ./gradlew testDebugUnitTest lintDebug --continue --console=plain
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: test-and-lint-reports
+          path: |
+            app/build/reports/
+            app/build/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
