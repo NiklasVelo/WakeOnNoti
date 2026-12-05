@@ -7,6 +7,7 @@ import android.text.format.DateFormat
 import android.util.Log
 import io.github.niklasvelo.wakeonnoti.data.EventLog
 import io.github.niklasvelo.wakeonnoti.data.Store
+import io.github.niklasvelo.wakeonnoti.engine.RuleEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -27,7 +28,9 @@ import java.util.Date
  * the process lives and on app start, resume, boot, update and the watchdog job. When it
  * is gone it repairs in steps ([Health.rebind], then [Health.nudge]), backs off between
  * automatic attempts, logs each one, and posts a notification if it stays gone.
- * Everything runs on one thread, so attempts never overlap.
+ * Everything runs on one thread, so attempts never overlap. Each check that finds it connected
+ * moves the time a reconnect catches up from (CatchUp): what came after it, during an outage,
+ * still fires.
  */
 object ListenerDoctor {
     enum class State { CHECKING, CONNECTED, DISCONNECTED, NO_ACCESS }
@@ -108,6 +111,8 @@ object ListenerDoctor {
         }
         when (found) {
             State.CONNECTED -> {
+                // checked for real: the time a reconnect catches up from (RuleEngine.onConnected)
+                RuleEngine.markLive()
                 Store.prefs.edit().putBoolean(KEY_HAD_ACCESS, true).apply()
                 failedRepairs = 0
                 nextAutoRepairAt = 0

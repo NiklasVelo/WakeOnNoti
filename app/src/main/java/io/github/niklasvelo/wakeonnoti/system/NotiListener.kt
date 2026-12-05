@@ -18,18 +18,34 @@ import io.github.niklasvelo.wakeonnoti.engine.RuleEngine
  */
 class NotiListener : NotificationListenerService() {
 
+    /**
+     * Android hands a listener only what is posted while it is bound. What came while it was not -
+     * the binding died, the process was killed, an update - shows now, and what was posted since
+     * it was last surely connected goes through the rules (RuleEngine.onConnected, CatchUp).
+     */
     override fun onListenerConnected() {
+        // first: from here on the doctor sees this listener live and would move that time on
+        val since = RuleEngine.connecting()
         instance = this
         Health.onConnected()
         ListenerDoctor.onConnected()
-        try {
-            RuleEngine.seed(activeNotifications.orEmpty().map { NotiEvent.from(this, it) })
+        val active = try {
+            activeNotifications?.mapNotNull { sbn ->
+                if (!counts(sbn)) return@mapNotNull null
+                // its post time, not now: how old it is decides whether it may still fire
+                runCatching { NotiEvent.from(this, sbn).copy(time = sbn.postTime) }
+                    .onFailure { Log.w(TAG, "could not read ${sbn.key}", it) }
+                    .getOrNull()
+            }
         } catch (e: Exception) {
             Log.w(TAG, "could not read active notifications", e)
+            null
         }
+        RuleEngine.onConnected(this, active, since)
     }
 
     override fun onListenerDisconnected() {
+        RuleEngine.markLive()  // connected until now
         if (instance === this) instance = null
         Health.onDisconnected()
         ListenerDoctor.onDisconnected()
@@ -37,11 +53,9 @@ class NotiListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         try {
-            if (sbn.packageName == packageName) return  // our own alarm/status notifications
-            // the bundle summary ("3 new messages") repeats its children, which arrive on their own.
-            // A call is no bundle: should a phone app flag its call notification so, it still counts.
-            if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0 &&
-                sbn.notification.category != Notification.CATEGORY_CALL) return
+            // handed to us: the listener is live, and this one counts as seen even if skipped below
+            RuleEngine.markLive()
+            if (!counts(sbn)) return
             Health.markNotification()
             RuleEngine.onNotification(this, NotiEvent.from(this, sbn))
         } catch (e: Exception) {
@@ -51,7 +65,20 @@ class NotiListener : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
-        RuleEngine.forget(sbn.key)
+        try {
+            RuleEngine.markLive()
+            RuleEngine.forget(sbn.key)
+        } catch (e: Exception) {
+            Log.e(TAG, "removal handling failed", e)
+        }
+    }
+
+    private fun counts(sbn: StatusBarNotification): Boolean {
+        if (sbn.packageName == packageName) return false  // our own alarm/status notifications
+        // the bundle summary ("3 new messages") repeats its children, which arrive on their own.
+        // A call is no bundle: should a phone app flag its call notification so, it still counts.
+        return sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 ||
+            sbn.notification.category == Notification.CATEGORY_CALL
     }
 
     companion object {

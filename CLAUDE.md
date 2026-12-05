@@ -79,8 +79,11 @@ the policy current at the time, these are from memory:
   `ringing` decides whether a call is the caller calling, `callDetails()` is the call's log text),
   `Matcher` (`whyNot` says why a rule does not fit, for the log), `ContactMatch` (the rule's contacts
   and typed numbers/prefixes: link, number, prefix, name; no Android, unit-tested), `CallTracker` (once
-  per call, ringing -> answered; no Android, unit-tested), `RuleEngine` (dedupe, cooldown, dispatch,
-  stops an alarm when its call is answered, logs a call's details and every rule's verdict).
+  per call, ringing -> answered; no Android, unit-tested), `Dedupe` (is it news: key + content, the
+  30 s window across keys; no Android), `CatchUp` (what came while the listener was disconnected: the
+  stamp, the 30-minute limit, what fired, the cooldowns, kept in the prefs; no Android, unit-tested),
+  `RuleEngine` (dispatch, the catch-up on a reconnect, stops an alarm when its call is answered, logs a
+  call's details and every rule's verdict).
 - `system/` - `NotiListener` (the NotificationListenerService; `isLive()` is the real
   binding check), `ListenerDoctor` (self-check every 2 min + on resume/boot/job, repair
   ladder, outage notification, the status the UI shows), `Health` (permission checks,
@@ -201,6 +204,20 @@ device has polled once. Nothing touches the live instance, its memory or the rea
   check stayed red on the owner's A17 with nothing to switch (2026-11-03). Verified on the
   emulator: access on -> switch disabled+off; access off -> switch enabled+on.
 - **Group summaries are skipped** - they repeat their children.
+- **What came during a listener outage is caught up on the reconnect (AutoAI task #1402).** Up to
+  0.4.1 everything showing at `onListenerConnected` was seeded as known, so a wake-up that came while
+  the listener was gone never rang. `CatchUp` keeps the time it was last surely connected
+  (`listenerLiveUntil` in the prefs): moved by every posted or removed callback (so whatever was
+  handed over live was posted before it), the doctor's connected check, a disconnect and the end of
+  a catch-up; held from the first line of `onListenerConnected` until the catch-up is done, as the
+  doctor sees the new connection live at once. A showing notification with a later `sbn.postTime`
+  goes through the rules with that post time as `NotiEvent.time` (cooldown, the 30 s dedupe, the
+  webhook's `{time}`), if at most 30 minutes old (Niklas, 2026-12-05); an older one fires nothing,
+  webhooks included, and logs an ERROR naming the rules it would have fired. No stamp yet (the
+  first start after the update) catches up nothing. Nothing twice: `Dedupe` while the process lives;
+  after a process death the hashes of what fired or was given up (`handledRecently`: key + content,
+  forgotten on a removal seen live, so a re-alert after a dismissal still fires) and the rules' last
+  firings (`rulesFiredAt`: cooldowns now hold across a restart).
 - **Compose text needs a Surface.** AlarmActivity drew a bare Column with a
   background, and all text came out black on black (LocalContentColor default).
 - **No BOM in JSON or .env.** Windows PowerShell 5.1 `Set-Content -Encoding utf8`

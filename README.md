@@ -158,7 +158,10 @@ app notifications → WakeOnNoti*), and a ringing call is one of those.
 The home screen always says whether the listener is connected ("Listening since …"). Under
 the hood WakeOnNoti checks the connection with Android every 2 minutes, on every app start
 and from a 15-minute background job. When it is gone it reconnects it by itself, and if
-that fails you get a notification saying so. What it cannot fix from inside the app:
+that fails you get a notification saying so. Once it is back, what came in the meantime and is
+still showing goes through your rules, if it is at most 30 minutes old; an older one fires
+nothing (no alarm, no webhook), and the log names the rules it would have fired. What it cannot
+fix from inside the app:
 
 - **Notification access** turned off – the notification and the status card tell you.
 - **Samsung**: One UI puts apps to sleep that you have not opened for a few days, and a
