@@ -140,7 +140,9 @@ Two ways around it:
 You only do this once: later versions arrive through the app's own *Install update*
 button (if Play Protect objects there as well, the same two ways work). On Android 12 and
 newer, updates after the first one install without Android's confirmation prompt: the app
-closes, and a notification says it was updated.
+closes, and a notification says it was updated. An update is only installed if it was loaded
+over `https://` and has exactly the SHA-256 checksum the release names; otherwise the download
+is deleted and the app says why.
 
 ## Setup
 

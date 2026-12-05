@@ -102,7 +102,8 @@ the policy current at the time, these are from memory:
   what follows the first value), `Outbox` (the queue's rules: `PendingCall`, `Attempt`, `Delivery`
   with backoff, verdict per status, Retry-After, limits, log texts; no Android, unit-tested),
   `WebhookQueue` (the file, the sending thread, the timer, `WebhookJob`, the network callback).
-- `update/Updater.kt` - check, download, sha256, PackageInstaller session, what Android answers. `InstallWatch`
+- `update/Updater.kt` - check, download, PackageInstaller session, what Android answers. `ApkDownload` (the release's
+  APK: https and the manifest's sha256 or nothing; no Android, unit-tested), `InstallWatch`
   (the install handed to Android until its result: the prompt, the 10-minute limit, whose result it is; no Android,
   unit-tested).
 - `ui/` - plain screen stack in `MainActivity` (no nav library). `ContactChips` opens the system
@@ -248,6 +249,15 @@ Offline: `svc wifi disable` and `svc data disable`.
   itself to 0.4.2 without any prompt: no CONFIRM_INSTALL start, the app closed, "updated"
   notification. Not seen: a real phone (One UI), the GONE case (a session vanishing without a
   result), and the first update from 0.4.1 or older, which has to ask.
+- **No update without https and a matching sha256 (AutoAI task #1419).** Up to 0.4.1 a manifest
+  without `sha256` installed whatever came, from any address. `ApkDownload` now refuses both before
+  loading anything, never loads an address that is not https (other mirrors are still tried) and
+  deletes a download whose checksum differs; the user reads "Update failed: ..." and the log gets it.
+  The update is still *offered* then, so that a broken manifest shows up. `publish.ps1` writes both
+  (`sha256` of `release/WakeOnNoti.apk`, https `urls`): a hand-edited `version.json` has to keep
+  them, as would another channel (UmAi's hub). **For updater tests on the emulator:** the manifest
+  may still come from a local http server, the APK may not - take an https address for it, or relax
+  `isHttps` in a throwaway build. Unit-tested only, not yet run on a device.
 - **Alarm volume = stream at max + player gain.** STREAM_ALARM has only ~7 steps, so a
   rule's own volume raises the stream to max (`StreamOverride`, restored on stop) and
   sets the precise level with `MediaPlayer.setVolume` (`AlarmSound.gain`: 0.3 dB per %,

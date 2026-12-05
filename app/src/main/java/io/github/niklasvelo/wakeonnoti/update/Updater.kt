@@ -21,8 +21,6 @@ import java.io.File
 import android.util.Log
 import java.io.IOException
 import java.net.URL
-import java.net.UnknownHostException
-import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -31,7 +29,8 @@ import java.util.concurrent.TimeUnit
  * Same flow as UmAi's hub updater: fetch a manifest {version, file, url, sha256,
  * size, notes}, compare versions as integer tuples, download, verify the sha256,
  * then hand the APK to PackageInstaller. The update is in place (same package,
- * same signing key), so rules and settings in filesDir survive untouched.
+ * same signing key), so rules and settings in filesDir survive untouched. Without
+ * an https address and a matching sha256 nothing is installed ([ApkDownload]).
  *
  * The manifest is release/version.json in the GitHub repo, written by
  * scripts/publish.ps1 next to the APK it describes.
@@ -372,41 +371,14 @@ object Updater {
         timer = null
     }
 
-    /** Tries every mirror; only when all fail does the last error reach the user. */
-    private fun download(c: Context, r: Release): File {
-        var last: Exception? = null
-        for (url in r.urls) {
-            try {
-                return downloadFrom(c, r, url)
-            } catch (e: Exception) {
-                Log.w(TAG, "download from $url failed", e)
-                last = e
-            }
-        }
-        throw if (last is UnknownHostException) {
-            IOException("cannot reach the download server – check the internet connection and try again")
-        } else {
-            last ?: IOException("no download address in the update manifest")
-        }
-    }
-
-    private fun downloadFrom(c: Context, r: Release, url: String): File {
-        val dir = File(c.cacheDir, "update").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
-        val part = File(dir, "WakeOnNoti-${r.version}.apk.part")
-        val digest = MessageDigest.getInstance("SHA-256")
-        mutableState.value = State.Downloading(r, 0)
-        Http.download(url, part) { buf, n, done, total ->
-            digest.update(buf, 0, n)
-            val size = if (total > 0) total else r.size
-            if (size > 0) mutableState.value = State.Downloading(r, (done * 100 / size).toInt().coerceIn(0, 99))
-        }
-        val sha = digest.digest().joinToString("") { "%02x".format(it) }
-        if (r.sha256.isNotEmpty() && sha != r.sha256) {
-            part.delete()
-            throw IOException("download corrupted (sha256 mismatch) – try again in a few minutes")
-        }
-        return File(dir, "WakeOnNoti-${r.version}.apk").also { part.renameTo(it) }
-    }
+    /** The release's APK, checked by [ApkDownload]; its exception's message is for the user. */
+    private fun download(c: Context, r: Release): File = ApkDownload.fetch(
+        release = r,
+        dir = File(c.cacheDir, "update"),
+        load = Http::download,
+        onPercent = { mutableState.value = State.Downloading(r, it) },
+        onFailure = { url, e -> Log.w(TAG, "download from $url failed", e) },
+    )
 }
 
 /** An app may replace itself only with an APK signed by the same key - which is what keeps the data. */
