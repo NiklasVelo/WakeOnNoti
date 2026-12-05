@@ -74,6 +74,7 @@ import io.github.niklasvelo.wakeonnoti.system.Apps
 import io.github.niklasvelo.wakeonnoti.system.DndCheck
 import io.github.niklasvelo.wakeonnoti.system.Health
 import io.github.niklasvelo.wakeonnoti.system.KeepAliveService
+import io.github.niklasvelo.wakeonnoti.system.KeepAliveStart
 import io.github.niklasvelo.wakeonnoti.system.ListenerDoctor
 import io.github.niklasvelo.wakeonnoti.system.Notifications
 import io.github.niklasvelo.wakeonnoti.update.Updater
@@ -119,11 +120,18 @@ private fun rememberChecks(): List<Check> {
     val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { Health.tick.value++ }
     // Do Not Disturb is switched from the quick settings, over the app: no resume, only the focus comes back
     val focused = LocalWindowInfo.current.isWindowFocused
+    val config by Store.config.collectAsState()
+    val keepAliveOn = config.settings.keepAlive
+    val keepAlive by KeepAliveService.starts.state.collectAsState()
 
-    return remember(tick, doctor.state, doctor.repairing, doctor.lastRepair, focused) {
+    return remember(tick, doctor.state, doctor.repairing, doctor.lastRepair, focused, keepAliveOn, keepAlive) {
         val access = Health.hasAccess(context)
         val dnd = Health.doNotDisturb(context)
-        listOf(
+        // only while it is switched on; Start from here, in front of the user, is allowed to
+        val keepAliveCheck = KeepAliveStart.row(
+            keepAliveOn, keepAlive, KeepAliveService.isForeground(context),
+        ) { time(context, it) }?.let { Check(it.ok, it.title, it.detail, "Start") { KeepAliveService.sync(context) } }
+        listOfNotNull(
             Check(access, "Notification access",
                 "Off – WakeOnNoti sees nothing until you allow it. Toggle greyed out? Open App info → ⋮ → Allow restricted settings, then try again.",
                 "Allow") { context.open(Health.accessSettings(context)) },
@@ -131,6 +139,7 @@ private fun rememberChecks(): List<Check> {
             Check(doctor.state != ListenerDoctor.State.DISCONNECTED, "Listener connection",
                 listenerProblem(context, doctor),
                 if (doctor.repairing) "Repairing…" else "Repair") { ListenerDoctor.repairNow() },
+            keepAliveCheck,
             Check(Health.canNotify(context), "Notification permission",
                 "Off – needed to show the alarm and its Stop button.", "Allow") {
                 if (Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)

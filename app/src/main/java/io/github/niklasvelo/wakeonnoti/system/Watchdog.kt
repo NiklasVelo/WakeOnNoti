@@ -1,5 +1,6 @@
 package io.github.niklasvelo.wakeonnoti.system
 
+import android.app.ActivityManager
 import android.app.Service
 import android.app.job.JobInfo
 import android.app.job.JobParameters
@@ -11,7 +12,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.ServiceCompat
@@ -152,7 +155,7 @@ class BootReceiver : BroadcastReceiver() {
 /**
  * Optional: a foreground service keeps the process (and with it the listener)
  * from being killed by aggressive OEM battery managers. Costs a permanent,
- * silent notification.
+ * silent notification. Whether it runs, and why not, is [KeepAliveStart]'s to say.
  */
 class KeepAliveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
@@ -162,26 +165,67 @@ class KeepAliveService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        ServiceCompat.startForeground(
-            this, Notifications.KEEP_ALIVE_ID, Notifications.keepAlive(this),
-            if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0,
-        )
+        val goesOn = starts.promote({ isForeground(this) }) {
+            ServiceCompat.startForeground(
+                this, Notifications.KEEP_ALIVE_ID, Notifications.keepAlive(this),
+                if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0,
+            )
+        }
+        if (!goesOn) {
+            // refused: thrown out of here it would end the process, the listener with it
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         ListenerDoctor.checkSoon(ListenerDoctor.GRACE_MS)
         return START_STICKY
     }
 
+    override fun onDestroy() {
+        starts.destroyed()
+        super.onDestroy()
+    }
+
     companion object {
+        private const val TAG = "KeepAlive"
+        private val main = Handler(Looper.getMainLooper())
+        /** The look at a start Android took, [KeepAliveStart.START_LIMIT_MS] later. */
+        private var overdue: Runnable? = null
+
+        internal val starts = KeepAliveStart(System::currentTimeMillis, object : KeepAliveStart.Report {
+            override fun refused(refusal: KeepAliveStart.Refusal, cause: Exception?, news: Boolean) {
+                Log.w(TAG, "could not start: ${refusal.what}", cause)
+                if (news) EventLog.error(KeepAliveStart.LOG_TITLE, KeepAliveStart.logText(refusal))
+            }
+
+            override fun recovered() = EventLog.info(KeepAliveStart.LOG_RECOVERED)
+        })
+
+        /**
+         * Starts or stops it as the setting says. Android may refuse a start from the background;
+         * the next app start or boot tries again, as does Start in the status list.
+         */
         fun sync(c: Context) {
+            overdue?.let(main::removeCallbacks)
+            val app = c.applicationContext
             if (Store.settings.keepAlive) {
-                try {
+                val pending = starts.request({ isForeground(app) }) {
                     ContextCompat.startForegroundService(c, Intent(c, KeepAliveService::class.java))
-                } catch (e: Exception) {
-                    // not allowed from this background state; the next app start or boot retries
-                    Log.w("KeepAlive", "could not start", e)
+                }
+                if (pending) {
+                    overdue = Runnable { starts.overdue { isForeground(app) } }
+                        .also { main.postDelayed(it, KeepAliveStart.START_LIMIT_MS) }
                 }
             } else {
+                starts.switchedOff()
                 c.stopService(Intent(c, KeepAliveService::class.java))
             }
         }
+
+        /** Whether Android runs it in the foreground right now; null if it cannot be asked. */
+        @Suppress("DEPRECATION")  // deprecated for other apps' services; an app's own are still listed
+        internal fun isForeground(c: Context): Boolean? = runCatching {
+            c.getSystemService(ActivityManager::class.java).getRunningServices(Int.MAX_VALUE)
+                .any { it.foreground && it.service.className == KeepAliveService::class.java.name }
+        }.getOrNull()
     }
 }

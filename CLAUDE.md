@@ -95,7 +95,8 @@ the policy current at the time, these are from memory:
   ladder, outage notification, the status the UI shows), `Health` (permission checks,
   fix intents, `rebind()`/`nudge()`), `RebindNudge` (dummy component the nudge flips),
   `Watchdog` (15-min job, the one-shot check job after a disconnect, boot receiver, optional
-  keep-alive FGS), `CheckHold` (holds a job or a broadcast until the doctor's check is over, with a
+  keep-alive FGS), `KeepAliveStart` (whether that FGS runs, why not, and its status line; no
+  Android, unit-tested), `CheckHold` (holds a job or a broadcast until the doctor's check is over, with a
   time limit; no Android, unit-tested), `Notifications`, `DndCheck` (what Do Not Disturb does to an
   alarm, for the status list; only copied-in Android constants, unit-tested),
   `AutoAiCleanup` (removes what 0.2.9 and older left on the phone, once).
@@ -222,6 +223,26 @@ Offline: `svc wifi disable` and `svc data disable`.
   no wake lock, listener still live, fallback shown with full-screen intent; the app op set before a
   rule fired: fallback without full-screen intent once USE_FULL_SCREEN_INTENT was denied; opened, the
   activity showed "Alarm", Stop closed it and the fallback; Stop on an unlimited alarm released the lock.
+- **The keep-alive service can fail to start in silence (AutoAI task #1422).** Up to 0.4.1 a refused
+  `startForegroundService` was a logcat line and a refused `startForeground` ended the process. Now
+  `KeepAliveStart` catches both, and what throws nothing: `startForeground` that returns without
+  effect, and a start that never comes (30 s). **So "did not throw" is not "runs"**: the status line
+  asks Android (`getRunningServices`, which still lists an app's own services, `foreground` among
+  them). The line shows only while the setting is on; a failed start is logged once per kind and
+  process until it runs again. No automatic retry: the next process start or Start in the line.
+  A service that Android takes out of the foreground later shows in the line only, not in the log.
+  Seen on the emulator (2026-12-05, API 35, debug build):
+  - app op `START_FOREGROUND deny`: SecurityException from `startForegroundService`. Denied only
+    after that call (a temporary sleep behind it): from `startForeground`; the service stopped itself,
+    same pid 50 s later, nothing in the crash log. `ignore`: neither call threw, nothing in the
+    foreground.
+  - battery use restricted (`RUN_ANY_IN_BACKGROUND ignore`): a running service lost the foreground;
+    a sticky restart got ForegroundServiceStartNotAllowedException and then a silently ignored
+    `startForeground`. Start with the app in front worked while still restricted. After lifting it,
+    a fresh start could still end up outside the foreground without any error, until Start.
+  - a sticky restart keeps the service in the foreground over the process's death, so both calls can
+    be refused for a service that runs. At App.onCreate it was not listed as foreground yet, a moment
+    later in `onStartCommand` it was: the log then gets "did not start" and "is running now".
 - **Dedupe must not use the notification's `when`.** `cmd notification post`
   (and many apps) refresh it on every in-place update, so an identical re-post
   rang again. Identity is key + title + text (+ newest message time for chats);

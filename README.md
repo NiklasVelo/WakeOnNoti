@@ -167,12 +167,15 @@ is deleted and the app says why.
 Open the **Log** (list icon). No *Notification* entry means Android never delivered it to
 WakeOnNoti: use *Settings → Repair notification listener*, check battery optimization, and
 consider turning on the **keep-alive service** (a silent permanent notification that stops
-Android from killing the app). A *Notification* entry without a *Rule fired* line means the
-rule did not match – compare its text with your keywords. For a call the entry itself says, rule
-by rule, why it did not fire (tap it to see all of it). No entry at all for a call: check that
-WakeOnNoti may receive *real-time* notifications: Android 12+ lets you limit the notification
-types an app with notification access gets (on stock Android *Settings → Notifications → Device &
-app notifications → WakeOnNoti*), and a ringing call is one of those.
+Android from killing the app). While it is switched on, the status list says whether it really
+runs. If it does not, the line has a **Start** button and says why, where Android gave a reason:
+it refused the start, or quietly ignored it (as it does for apps whose battery use is
+restricted). A refused or ignored start is in the log too. A *Notification* entry without a
+*Rule fired* line means the rule did not match – compare its text with your keywords. For a call
+the entry itself says, rule by rule, why it did not fire (tap it to see all of it). No entry at
+all for a call: check that WakeOnNoti may receive *real-time* notifications: Android 12+ lets you
+limit the notification types an app with notification access gets (on stock Android *Settings →
+Notifications → Device & app notifications → WakeOnNoti*), and a ringing call is one of those.
 
 The home screen always says whether the listener is connected ("Listening since …"). Under
 the hood WakeOnNoti checks the connection with Android every 2 minutes, on every app start
