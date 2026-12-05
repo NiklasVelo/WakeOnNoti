@@ -33,19 +33,23 @@ import io.github.niklasvelo.wakeonnoti.system.ListenerDoctor
 import io.github.niklasvelo.wakeonnoti.update.Updater
 
 class MainActivity : ComponentActivity() {
-    private val showUpdate = mutableStateOf(false)
+    /** A notification asked for the Settings screen: that is where updates and a restore are. */
+    private val showSettings = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        showUpdate.value = intent.getBooleanExtra(EXTRA_SHOW_UPDATE, false)
-        setContent { AppTheme { AppRoot(showUpdate) } }
+        showSettings.value = asksForSettings(intent)
+        setContent { AppTheme { AppRoot(showSettings) } }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.getBooleanExtra(EXTRA_SHOW_UPDATE, false)) showUpdate.value = true
+        if (asksForSettings(intent)) showSettings.value = true
     }
+
+    private fun asksForSettings(intent: Intent) =
+        intent.getBooleanExtra(EXTRA_SHOW_UPDATE, false) || intent.getBooleanExtra(EXTRA_SHOW_SETTINGS, false)
 
     override fun onResume() {
         super.onResume()
@@ -57,6 +61,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_SHOW_UPDATE = "showUpdate"
+        const val EXTRA_SHOW_SETTINGS = "showSettings"
     }
 }
 
@@ -68,16 +73,16 @@ sealed interface Screen {
 }
 
 @Composable
-private fun AppRoot(showUpdate: MutableState<Boolean>) {
+private fun AppRoot(showSettings: MutableState<Boolean>) {
     val context = LocalContext.current
     var stack by remember { mutableStateOf(listOf<Screen>(Screen.Home)) }
     fun push(s: Screen) { stack = stack + s }
     fun pop() { stack = stack.dropLast(1) }
 
-    LaunchedEffect(showUpdate.value) {
-        if (showUpdate.value) {
+    LaunchedEffect(showSettings.value) {
+        if (showSettings.value) {
             if (stack.last() != Screen.Settings) push(Screen.Settings)
-            showUpdate.value = false
+            showSettings.value = false
         }
     }
     BackHandler(enabled = stack.size > 1) { pop() }

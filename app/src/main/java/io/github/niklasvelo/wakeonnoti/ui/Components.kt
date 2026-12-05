@@ -67,9 +67,13 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import io.github.niklasvelo.wakeonnoti.BuildConfig
 import io.github.niklasvelo.wakeonnoti.data.EventLog
+import io.github.niklasvelo.wakeonnoti.data.Store
+import io.github.niklasvelo.wakeonnoti.engine.label
 import io.github.niklasvelo.wakeonnoti.system.Apps
 import io.github.niklasvelo.wakeonnoti.system.Health
+import io.github.niklasvelo.wakeonnoti.system.KeepAliveService
 import io.github.niklasvelo.wakeonnoti.system.ListenerDoctor
+import io.github.niklasvelo.wakeonnoti.system.Notifications
 import io.github.niklasvelo.wakeonnoti.update.Updater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -255,6 +259,112 @@ private fun CheckRow(c: Check, onError: Boolean) {
             Spacer(Modifier.width(8.dp))
             Button(onClick = c.action) { Text(c.fix) }
         }
+    }
+}
+
+// -------------------------------------------------------------- rules lost --
+
+private const val RULES_LOST = "Your rules could not be loaded"
+
+private fun count(rules: Int) = if (rules == 1) "1 rule" else "$rules rules"
+
+/**
+ * Home: config.json could not be read (data/ConfigKeeper), so that an empty rule list does not pass
+ * for a fresh install. Stays while there is something to restore, or until something is saved again.
+ */
+@Composable
+fun RulesLostHint(onOpen: () -> Unit) {
+    val unreadable by Store.unreadable.collectAsState()
+    val before by Store.restorable.collectAsState()
+    if (!unreadable && before == null) return
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Text(RULES_LOST, style = MaterialTheme.typography.titleMedium)
+            Text(
+                before?.let { "The last good state, with ${count(it.rules.size)}, can be restored in Settings." }
+                    ?: "The settings file was unreadable, and there is no earlier state. Import a backup in Settings.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = onOpen) { Text("Open Settings") }
+        }
+    }
+}
+
+/** Settings: the same, with the way back. */
+@Composable
+fun RulesLostCard() {
+    val context = LocalContext.current
+    val unreadable by Store.unreadable.collectAsState()
+    val before by Store.restorable.collectAsState()
+    val config by Store.config.collectAsState()
+    var confirmRestore by remember { mutableStateOf(false) }
+    var confirmDiscard by remember { mutableStateOf(false) }
+    if (!unreadable && before == null) return
+    Card(
+        Modifier.fillMaxWidth().padding(top = 8.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text(RULES_LOST, style = MaterialTheme.typography.titleMedium)
+            val old = before
+            Text(
+                if (old == null) {
+                    "The settings file was unreadable, and there is no earlier state to restore. " +
+                        "If you exported your rules, import that file under Backup."
+                } else {
+                    "The settings file was unreadable. The last good state is still here, with ${count(old.rules.size)}: " +
+                        old.rules.joinToString(", ") { it.label } + "."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (old != null) {
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { confirmRestore = true }) { Text("Restore") }
+                    TextButton(onClick = { confirmDiscard = true }) { Text("Discard") }
+                }
+            }
+        }
+    }
+
+    val old = before ?: return
+    if (confirmRestore) {
+        AlertDialog(
+            onDismissRequest = { confirmRestore = false },
+            title = { Text("Restore the last good state?") },
+            text = {
+                Text("This replaces your ${count(config.rules.size)} and all settings with the ${count(old.rules.size)} from before.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmRestore = false
+                    if (Store.restore()) {
+                        KeepAliveService.sync(context)
+                        Notifications.cancelRulesUnreadable(context)
+                        context.toast("Restored ${count(old.rules.size)}")
+                    } else {
+                        context.toast("Could not restore – is the phone's storage full?")
+                    }
+                }) { Text("Restore") }
+            },
+            dismissButton = { TextButton(onClick = { confirmRestore = false }) { Text("Cancel") } },
+        )
+    }
+    if (confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text("Discard the last good state?") },
+            text = { Text("The ${count(old.rules.size)} from before are deleted for good.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDiscard = false
+                    Store.discardRestorable()
+                    Notifications.cancelRulesUnreadable(context)
+                }) { Text("Discard") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Cancel") } },
+        )
     }
 }
 

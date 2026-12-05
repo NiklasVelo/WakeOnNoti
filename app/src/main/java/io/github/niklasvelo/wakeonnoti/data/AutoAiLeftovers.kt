@@ -9,8 +9,8 @@ import java.io.File
  * beta) then. Nothing reads any of this anymore, but it must not stay: a device token that opens
  * the whole relay server could still be in there.
  *
- * What this decides, without Android, so that tests reach it. [Store] applies it to config.json
- * and system/AutoAiCleanup to the rest of the phone.
+ * What this decides, without Android, so that tests reach it. [ConfigKeeper] applies it to
+ * config.json and system/AutoAiCleanup to the rest of the phone.
  */
 object AutoAiLeftovers {
     /** In shared_prefs/state.xml. */
@@ -54,7 +54,7 @@ object AutoAiLeftovers {
     fun withoutToken(text: String) = TOKEN_FIELD.replace(text, "")
 
     /**
-     * Deletes the caches and the vault, and takes the token out of the copy [Store] keeps of a
+     * Deletes the caches and the vault, and takes the token out of the copy [ConfigKeeper] keeps of a
      * config.json it could not read: the rules in there are worth keeping, the token is not.
      * False if something could not be deleted. It tries everything regardless.
      */

@@ -43,6 +43,7 @@ import io.github.niklasvelo.wakeonnoti.data.Store
 import io.github.niklasvelo.wakeonnoti.system.Health
 import io.github.niklasvelo.wakeonnoti.system.ListenerDoctor
 import io.github.niklasvelo.wakeonnoti.system.KeepAliveService
+import io.github.niklasvelo.wakeonnoti.system.Notifications
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -80,6 +81,8 @@ fun SettingsScreen(onBack: () -> Unit) {
         Column(
             Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         ) {
+            RulesLostCard()
+
             SectionTitle("Status")
             StatusList()
 
@@ -144,6 +147,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 TextButton(onClick = {
                     Store.importJson(text)
                     KeepAliveService.sync(context)
+                    Notifications.cancelRulesUnreadable(context)
                     pendingImport = null
                     context.toast("Imported ${imported.rules.size} rules")
                 }) { Text("Replace") }

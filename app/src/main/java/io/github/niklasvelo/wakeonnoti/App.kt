@@ -12,9 +12,10 @@ import io.github.niklasvelo.wakeonnoti.system.Watchdog
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
-        EventLog.init(this)  // first: Store reports there what it took out of an old config
+        EventLog.init(this)  // first: Store reports there what it took out of an old config, or could not read
         Store.init(this)
         Notifications.createChannels(this)
+        if (Store.unreadable.value) Notifications.rulesUnreadable(this, canRestore = Store.restorable.value != null)
         AutoAiCleanup.run(this)
         ListenerDoctor.start(this)
         Watchdog.schedule(this)

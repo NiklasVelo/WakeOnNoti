@@ -22,7 +22,7 @@ object Notifications {
     const val CH_FALLBACK = "alarm_fallback"
     const val CH_STATUS = "status"
     const val CH_INFO = "info"
-    /** The listener is gone and ListenerDoctor could not bring it back. */
+    /** The listener is gone and ListenerDoctor could not bring it back, or the rules could not be loaded. */
     const val CH_PROBLEMS = "problems"
 
     const val ALARM_ID = 1
@@ -30,6 +30,7 @@ object Notifications {
     const val KEEP_ALIVE_ID = 3
     const val INFO_ID = 4
     const val PROBLEM_ID = 5
+    const val RULES_ID = 6
 
     fun createChannels(c: Context) {
         val alarmAudio = AudioAttributes.Builder()
@@ -60,7 +61,7 @@ object Notifications {
                 description = "A new version is available or was installed"
             },
             NotificationChannel(CH_PROBLEMS, "Problems", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "WakeOnNoti cannot see notifications, so no alarm would fire"
+                description = "WakeOnNoti cannot see notifications or load its rules, so no alarm would fire"
             },
         ))
     }
@@ -76,9 +77,27 @@ object Notifications {
 
     fun cancelListenerDown(c: Context) = c.getSystemService(NotificationManager::class.java).cancel(PROBLEM_ID)
 
-    private fun openApp(c: Context, update: Boolean = false) = PendingIntent.getActivity(
-        c, if (update) 1 else 0,
-        Intent(c, MainActivity::class.java).putExtra(MainActivity.EXTRA_SHOW_UPDATE, update),
+    /** config.json could not be read (data/ConfigKeeper): posted at every start for as long as that is so. */
+    fun rulesUnreadable(c: Context, canRestore: Boolean) = notify(c, RULES_ID, NotificationCompat.Builder(c, CH_PROBLEMS)
+        .setSmallIcon(R.drawable.ic_stat_alarm)
+        .setContentTitle("WakeOnNoti couldn't load your rules")
+        .setContentText("No alarm can fire. Tap to " + if (canRestore) "restore them." else "import a backup.")
+        .setContentIntent(openApp(c, MainActivity.EXTRA_SHOW_SETTINGS))
+        .setAutoCancel(true)
+        .setOnlyAlertOnce(true)
+        .build())
+
+    fun cancelRulesUnreadable(c: Context) = c.getSystemService(NotificationManager::class.java).cancel(RULES_ID)
+
+    /** [show]: one of MainActivity's EXTRA_*. Each has its own request code, or one's extra would replace another's. */
+    private fun openApp(c: Context, show: String? = null) = PendingIntent.getActivity(
+        c,
+        when (show) {
+            MainActivity.EXTRA_SHOW_UPDATE -> 1
+            MainActivity.EXTRA_SHOW_SETTINGS -> 3  // 2 is the fallback alarm's
+            else -> 0
+        },
+        Intent(c, MainActivity::class.java).apply { if (show != null) putExtra(show, true) },
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
@@ -117,7 +136,7 @@ object Notifications {
         .setSmallIcon(R.drawable.ic_stat_alarm)
         .setContentTitle("WakeOnNoti $version is available")
         .setContentText("Tap to install – your rules and settings stay")
-        .setContentIntent(openApp(c, update = true))
+        .setContentIntent(openApp(c, MainActivity.EXTRA_SHOW_UPDATE))
         .setAutoCancel(true)
         .build())
 

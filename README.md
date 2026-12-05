@@ -47,6 +47,11 @@ with an **Install update** button, and your rules and settings are kept.
 - **Log** – every incoming notification (kept only on the phone) and every rule that
   fired. A call also lists what its notification carried and what each rule made of it. Tap an
   entry to see all of it, long-press to copy it, *+ Rule* builds a rule from a notification.
+- **If the rules cannot be loaded** – should the settings file ever be unreadable, WakeOnNoti
+  does not just start empty: a notification and the log say so, and *Settings* offers to **Restore**
+  the last state that was read or saved correctly, or to **Discard** it. The offer stays until you
+  choose, also if you have added new rules in the meantime (restoring replaces those). This copy
+  lives only on the phone; it is no substitute for an export.
 - **Backup** – export / import all rules and settings as a JSON file. Android's own backup
   (Google backup, moving to a new phone) carries the same rules and settings; the log stays on
   the old phone. Files from versions before 0.3.0 still import: their settings for AutoAI, an AI

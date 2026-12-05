@@ -79,6 +79,7 @@ fun HomeScreen(onEdit: (Rule) -> Unit, onNew: (Rule) -> Unit, onSettings: () -> 
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             ringing?.let { item { RingingCard(it) } }
+            item { RulesLostHint(onOpen = onSettings) }
             item { ProblemsCard() }
             item { UpdateBanner(onOpen = onSettings) }
             if (config.rules.isEmpty()) item { EmptyState(onNew) }

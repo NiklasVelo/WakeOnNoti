@@ -62,7 +62,8 @@ the policy current at the time, these are from memory:
 ## Layout (`app/src/main/java/io/github/niklasvelo/wakeonnoti/`)
 
 - `data/` - `Model.kt` (Rule, RuleAction, Settings, JSON via org.json),
-  `Store.kt` (filesDir/config.json, AtomicFile, single writer thread),
+  `Store.kt` (filesDir/config.json, AtomicFile, single writer thread), `ConfigKeeper.kt` (reads and
+  writes it, the last good copy and what happens when it cannot be read; no Android, unit-tested),
   `AutoAiLeftovers.kt` (what 0.2.9 and older left behind, no Android in it, unit-tested),
   `EventLog.kt` (filesDir/log.json, newest first, 200 entries).
 - `engine/` - `NotiEvent` (flattens a notification to title/text, plus its people and call signals;
@@ -206,6 +207,18 @@ device has polled once. Nothing touches the live instance, its memory or the rea
   `/data/user/0/com.android.localtransport/files/1/_full/<pkg>`; device transfer with
   `settings put secure backup_local_transport_parameters is_device_transfer=true`). Copies outside
   Android's backup (root backup apps, maybe OEM transfer tools) are not covered.
+- **An unreadable config.json** (`ConfigKeeper`) used to start an app without rules and without a
+  word; `config.broken.json` is the damaged file itself and nothing to restore from. Now
+  `config.lastgood.json` follows every load and save that worked. The trap: after a loss the app
+  holds an empty config, and the next save (a toggled switch) becomes the last good state. So at a
+  loss the last good state is copied to `config.restore.json`, which only Restore or Discard remove
+  (import does not); a second loss merges into it by rule id. Discard also saves, or the next start
+  would find the same damaged file and offer the same state again. If the copy cannot be written
+  (storage full), it is held in memory and `lastgood` is not touched until it is written. A missing
+  config.json counts as a loss if `lastgood` has rules. The log gets the exception's class and the
+  size, never its message: org.json quotes the whole file there, webhook tokens included. None of
+  these copies is in Android's backup. Verified on the emulator (2026-12-05, API 35, debug build:
+  cut-off and zero-byte file, start without an activity, notification tap, Restore, Discard).
 - **AutoAI left in 0.3.0, and what 0.2.9 and older left behind goes at the first start.**
   Forwarding, AutoAI's inbox and its board moved to AutoAI's own phone app, in a private repo; their
   hard-won details are in its CLAUDE.md and in AutoAI's docs. Why the token had a vault
@@ -213,7 +226,7 @@ device has polled once. Nothing touches the live instance, its memory or the rea
   ordinary rule with a webhook to `/api/notify`. Its notify token sits in the rule's header and
   opens nothing else, so it is no leftover; `AutoAiLeftovers` matches the action type `autoai`
   exactly, never anything that merely reads "AutoAI".
-  - config.json: `Store.load` saves at once what it read, without the fields. They would otherwise
+  - config.json: `ConfigKeeper.load` saves at once what it read, without the fields. They would otherwise
     stay in the file until the next save. No marker: the file itself says, so a start after a
     failed write repeats it, and an old backup restored later is cleaned as well. It only ever
     saves after a read that worked: saving an empty config over rules that failed to load would
