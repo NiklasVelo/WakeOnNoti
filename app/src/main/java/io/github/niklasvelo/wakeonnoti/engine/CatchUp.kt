@@ -1,5 +1,7 @@
 package io.github.niklasvelo.wakeonnoti.engine
 
+import io.github.niklasvelo.wakeonnoti.data.Rule
+import io.github.niklasvelo.wakeonnoti.data.Stamps
 import org.json.JSONObject
 import java.security.MessageDigest
 
@@ -15,8 +17,16 @@ import java.security.MessageDigest
  * [MAX_AGE_MS] old. An older one fires nothing, neither alarm nor webhook: the limit holds for the
  * notification, before any rule. The log says which rules it would have fired.
  *
+ * The stamp moves with every notification, so it is written at most once a minute ([Stamps], AutoAI
+ * task #1420): exact while the process lives and at a disconnect, up to a minute behind after the
+ * process was killed. Behind, never ahead: nothing is missed, but what was handed over live in that
+ * last minute and still shows counts as having come during the outage.
+ *
  * Nothing rings twice:
  * - a notification handed to the listener moved the stamp past its post time, so it is known;
+ * - should the killed process not have written that: what fired is remembered at once, and so is
+ *   what a rule fits but was held back as no news ([heldBack], for the next process only). A cooldown
+ *   needs no memory, as it is judged by the post time again;
  * - one an app re-posts unchanged during the outage (apps do, on any update of theirs) is no news to
  *   [Dedupe] while the process lives. When the process went too - the usual outage, the system or
  *   the phone maker's battery manager killed it - what fired, and what was given up as too old, is
@@ -27,12 +37,14 @@ import java.security.MessageDigest
  * Lives in this phone's own state (shared_prefs, never in a backup), as hashes: no notification text.
  * No Android in here, so tests reach it.
  */
-class CatchUp(private val state: State, private val clock: () -> Long = System::currentTimeMillis) {
+class CatchUp(
+    private val state: State,
+    private val stamps: Stamps,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
 
-    /** Where the stamp and the memory are kept: SharedPreferences on the phone, a map in tests. */
+    /** Where the memory is kept: SharedPreferences on the phone, a map in tests. */
     interface State {
-        fun getLong(key: String): Long?
-        fun putLong(key: String, value: Long)
         fun getString(key: String): String?
         fun putString(key: String, value: String)
     }
@@ -54,6 +66,12 @@ class CatchUp(private val state: State, private val clock: () -> Long = System::
         state.getString(KEY_HANDLED).orEmpty().split(',').filter { it.isNotEmpty() }.toMutableList()
     }
 
+    /**
+     * Those of [handledIds] this process added by [heldBack]. [plan] passes over them: they are there
+     * for a next process; this one has the exact stamp and [Dedupe], which may still let them through.
+     */
+    private val heldHere = HashSet<String>()
+
     /** Rule id -> when it last fired. Read on first use. */
     private val cooldowns: MutableMap<String, Long> by lazy {
         val out = LinkedHashMap<String, Long>()
@@ -65,12 +83,15 @@ class CatchUp(private val state: State, private val clock: () -> Long = System::
     }
 
     /** The last time the listener was surely connected; null before this was ever kept. */
-    val liveUntil: Long? @Synchronized get() = state.getLong(KEY_LIVE)
+    val liveUntil: Long? @Synchronized get() = stamps.get(KEY_LIVE)
 
-    /** The listener is connected now, and has been handed everything posted until now. */
+    /**
+     * The listener is connected now, and has been handed everything posted until now. [flush]:
+     * written now, not up to a minute later - for the rare moments, a disconnect or a reconnect.
+     */
     @Synchronized
-    fun markLive() {
-        if (!catchingUp) state.putLong(KEY_LIVE, clock())
+    fun markLive(flush: Boolean = false) {
+        if (!catchingUp) stamps.set(KEY_LIVE, clock(), flush)
     }
 
     /**
@@ -80,14 +101,14 @@ class CatchUp(private val state: State, private val clock: () -> Long = System::
     @Synchronized
     fun connected(): Long? {
         catchingUp = true
-        return state.getLong(KEY_LIVE)
+        return stamps.get(KEY_LIVE)
     }
 
     /** What showed at the reconnect is handled: from here on the listener is handed what comes. */
     @Synchronized
     fun caughtUp() {
         catchingUp = false
-        markLive()
+        markLive(flush = true)
     }
 
     /** Splits what shows at a reconnect. Each event's [NotiEvent.time] is its post time. */
@@ -95,7 +116,7 @@ class CatchUp(private val state: State, private val clock: () -> Long = System::
     fun plan(active: List<NotiEvent>, since: Long?, now: Long = clock()): Plan {
         // no stamp: the first start of a version that keeps one, nothing tells new from known
         if (since == null) return Plan(known = active)
-        val (missed, known) = active.partition { it.time > since && !handled(it) }
+        val (missed, known) = active.partition { it.time > since && !(handled(it) && idOf(it) !in heldHere) }
         val (replay, tooOld) = missed.partition { now - it.time <= MAX_AGE_MS }
         return Plan(known, replay.sortedBy { it.time }, tooOld)
     }
@@ -116,17 +137,31 @@ class CatchUp(private val state: State, private val clock: () -> Long = System::
     @Synchronized
     fun gaveUp(e: NotiEvent) = remember(e)
 
-    /** Whether a rule fired for [e] with this key and this content already, or it was given up. */
+    /**
+     * [e] was handed over and nothing fired: no news, or its call fired already. If a rule fits it,
+     * it must not be caught up after a process death that took the newest stamp with it: it would
+     * ring then. Written once per key and content, however often it is posted.
+     */
+    @Synchronized
+    fun heldBack(e: NotiEvent, rules: List<Rule>) {
+        if (handled(e) || rules.none { it.enabled && Matcher.whyNot(it, e) == null }) return
+        if (remember(e)) heldHere += idOf(e)
+    }
+
+    /** Whether [e] with this key and this content fired already, was given up or held back. */
     @Synchronized
     fun handled(e: NotiEvent): Boolean = e.key.isNotEmpty() && idOf(e) in handledIds
 
-    private fun remember(e: NotiEvent) {
-        if (e.key.isEmpty()) return
+    /** True when [e] was not in the memory yet. */
+    private fun remember(e: NotiEvent): Boolean {
+        if (e.key.isEmpty()) return false
         val id = idOf(e)
-        if (id in handledIds) return
+        heldHere -= id  // fired or given up counts in this process too; [heldBack] adds it again
+        if (id in handledIds) return false
         handledIds += id
-        while (handledIds.size > MAX_HANDLED) handledIds.removeAt(0)
+        while (handledIds.size > MAX_HANDLED) heldHere -= handledIds.removeAt(0)
         saveHandled()
+        return true
     }
 
     @Synchronized
@@ -136,6 +171,7 @@ class CatchUp(private val state: State, private val clock: () -> Long = System::
     @Synchronized
     fun forget(key: String) {
         val prefix = hash(key) + ":"
+        heldHere.removeAll { it.startsWith(prefix) }
         if (handledIds.removeAll { it.startsWith(prefix) }) saveHandled()
     }
 

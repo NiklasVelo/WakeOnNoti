@@ -27,9 +27,11 @@ object Health {
     private const val KEY_LAST = "lastNotificationAt"
     private const val KEY_WAS_CONNECTED = "wasConnected"
 
-    val lastNotificationAt get() = Store.prefs.getLong(KEY_LAST, 0)
+    /** Exact while the process lives; after a restart up to a minute behind ([Store.stamps]). */
+    val lastNotificationAt get() = Store.stamps.get(KEY_LAST) ?: 0L
 
-    fun markNotification() = Store.prefs.edit().putLong(KEY_LAST, System.currentTimeMillis()).apply()
+    /** In memory; written together with the listener's stamp, which the caller marks right after. */
+    fun markNotification() = Store.stamps.hold(KEY_LAST, System.currentTimeMillis())
 
     fun onConnected() {
         connected.value = true

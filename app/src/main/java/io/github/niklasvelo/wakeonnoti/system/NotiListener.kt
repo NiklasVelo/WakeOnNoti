@@ -48,7 +48,7 @@ class NotiListener : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
-        RuleEngine.markLive()  // connected until now
+        RuleEngine.markLive(flush = true)  // connected until now: written exactly
         if (instance === this) instance = null
         Health.onDisconnected()
         ListenerDoctor.onDisconnected()
@@ -56,10 +56,12 @@ class NotiListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         try {
+            val counts = counts(sbn)
+            // before markLive, so that one write takes both times
+            if (counts) Health.markNotification()
             // handed to us: the listener is live, and this one counts as seen even if skipped below
             RuleEngine.markLive()
-            if (!counts(sbn)) return
-            Health.markNotification()
+            if (!counts) return
             RuleEngine.onNotification(this, NotiEvent.from(this, sbn))
         } catch (e: Exception) {
             Log.e(TAG, "notification handling failed", e)

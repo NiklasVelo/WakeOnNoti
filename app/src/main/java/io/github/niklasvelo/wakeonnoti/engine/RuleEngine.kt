@@ -16,10 +16,10 @@ object RuleEngine {
     private val dedupe = Dedupe()
     private val calls = CallTracker()
     /** Store.prefs is there from App.onCreate on, before any listener callback can come. */
-    private val catchUp by lazy { CatchUp(PrefsState(Store.prefs)) }
+    private val catchUp by lazy { CatchUp(PrefsState(Store.prefs), Store.stamps) }
 
     /** The listener is connected and has been handed everything until now ([CatchUp.markLive]). */
-    fun markLive() = catchUp.markLive()
+    fun markLive(flush: Boolean = false) = catchUp.markLive(flush)
 
     /**
      * The listener (re)connects: the time it was last surely connected before, held until
@@ -73,7 +73,7 @@ object RuleEngine {
     /** [caughtUp]: it came while the listener was disconnected, and its [NotiEvent.time] is its post time. */
     fun onNotification(context: Context, e: NotiEvent, caughtUp: Boolean = false) {
         answered(context, e)
-        if (!dedupe.isNew(e)) return
+        if (!dedupe.isNew(e)) return catchUp.heldBack(e, Store.rules)
         val verdicts = Store.rules.map { it to verdict(it, e) }
         if (Store.settings.logNotifications) {
             // a call also says what it carried and what each rule made of it: no other way to see
@@ -84,7 +84,10 @@ object RuleEngine {
             val late = if (caughtUp) "\n\n" + lateNote(context, e) else ""
             EventLog.add(LogKind.NOTIFICATION, listOf(e.appName, e.title).filter { it.isNotBlank() }.joinToString(": "), e.text + details + late, e.pkg)
         }
-        verdicts.filter { it.second == null }.forEach { (rule, _) ->
+        val fits = verdicts.filter { it.second == null }
+        // a call updates its notification while it rings: it may have fired already, under other words
+        if (fits.isEmpty() && e.isCall) catchUp.heldBack(e, Store.rules)
+        fits.forEach { (rule, _) ->
             calls.fired(rule.id, e)
             catchUp.fired(rule.id, e, e.time)
             fire(context, rule, e, caughtUp = caughtUp)
@@ -183,8 +186,6 @@ object RuleEngine {
 
     /** [CatchUp]'s memory, in this phone's own state (never in a backup, see [Store]). */
     private class PrefsState(private val p: SharedPreferences) : CatchUp.State {
-        override fun getLong(key: String) = if (p.contains(key)) p.getLong(key, 0) else null
-        override fun putLong(key: String, value: Long) = p.edit().putLong(key, value).apply()
         override fun getString(key: String): String? = p.getString(key, null)
         override fun putString(key: String, value: String) = p.edit().putString(key, value).apply()
     }

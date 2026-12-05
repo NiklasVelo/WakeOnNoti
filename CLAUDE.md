@@ -76,7 +76,8 @@ the policy current at the time, these are from memory:
   `AutoAiLeftovers.kt` (what 0.2.9 and older left behind, no Android in it, unit-tested),
   `Credentials.kt` (a webhook's passwords and tokens: the http:// warning, masking for logs, the markers
   in config.json and exports; no Android, unit-tested),
-  `EventLog.kt` (filesDir/log.json, newest first, 200 entries).
+  `EventLog.kt` (filesDir/log.json, newest first, 200 entries), `Stamps.kt` (the times every
+  notification moves, written at most once a minute; no Android, unit-tested).
 - `engine/` - `NotiEvent` (flattens a notification to title/text, plus its people and call signals;
   `ringing` decides whether a call is the caller calling, `callDetails()` is the call's log text),
   `Matcher` (`whyNot` says why a rule does not fit, for the log),
@@ -395,6 +396,21 @@ Offline: `svc wifi disable` and `svc data disable`.
   unchanged re-post of one that had fired did not. Too old: `drop_listener`, kill, post, clock 31
   min ahead (`settings put global auto_time 0`, `adb root`, `date -u MMDDhhmmYYYY.ss`, `adb unroot`),
   then open the app: nothing fired, one ERROR. An update (`install -r`) caught up nothing.
+- **The two stamps are written at most once a minute (AutoAI task #1420).** Before, every posted
+  notification wrote `lastNotificationAt` and `listenerLiveUntil`, every removal the latter, and each
+  write rewrites the whole prefs file - every second with a music player. `Stamps` holds both and
+  writes them together once one is 60 s ahead of what is stored; a disconnect and a finished
+  reconnect write at once. The running process reads the held values; after a kill (an update too)
+  they are up to a minute behind, never ahead. Anything that reads one after a restart has to bear
+  that: the catch-up compares post times with it without any slack. So besides what fired, what a
+  rule fits and was held back as no news (or as "fired for this call already") goes into
+  `handledRecently` (`CatchUp.heldBack`). Only the next process reads those entries: the running one
+  has the exact stamp, and `Dedupe` may still let a waiting one through (#1430). A cooldown needs no
+  entry, it is judged by the post time again - so new words every second under a cooldown write
+  nothing. Accepted: after a kill, what was seen live in that last minute, still shows and has no
+  entry counts as "came while disconnected" in the log; with an outage over 30 min a cooldown-held
+  one would be logged as missed; a rule added or changed in that minute can fire for it.
+  Unit-tested (`StampsTest`, `CatchUpTest`), not run on a device.
 - **Compose text needs a Surface.** AlarmActivity drew a bare Column with a
   background, and all text came out black on black (LocalContentColor default).
 - **No BOM in JSON or .env.** Windows PowerShell 5.1 `Set-Content -Encoding utf8`

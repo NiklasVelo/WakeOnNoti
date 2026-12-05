@@ -44,6 +44,14 @@ object Store {
     private lateinit var keeper: ConfigKeeper
     lateinit var prefs: SharedPreferences
         private set
+    /** The times every notification moves, in [prefs], written at most once a minute. */
+    val stamps by lazy {
+        Stamps(object : Stamps.State {
+            override fun getLong(key: String) = if (prefs.contains(key)) prefs.getLong(key, 0) else null
+            override fun putLongs(values: Map<String, Long>) =
+                prefs.edit().apply { values.forEach { (key, time) -> putLong(key, time) } }.apply()
+        })
+    }
     private val io = Executors.newSingleThreadExecutor()
     private val state = MutableStateFlow(Config())
     private val unreadableState = MutableStateFlow(false)

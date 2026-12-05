@@ -1,6 +1,7 @@
 package io.github.niklasvelo.wakeonnoti.engine
 
 import io.github.niklasvelo.wakeonnoti.data.Rule
+import io.github.niklasvelo.wakeonnoti.data.Stamps
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -83,15 +84,15 @@ class RuleVerdictTest {
 
     @Test
     fun `with CatchUp's memory a cooldown holds across a restart of the process`() {
-        val state = object : CatchUp.State {
+        val state = object : CatchUp.State, Stamps.State {
             val kept = HashMap<String, Any>()
             override fun getLong(key: String) = kept[key] as Long?
-            override fun putLong(key: String, value: Long) { kept[key] = value }
+            override fun putLongs(values: Map<String, Long>) { kept.putAll(values) }
             override fun getString(key: String) = kept[key] as String?
             override fun putString(key: String, value: String) { kept[key] = value }
         }
-        CatchUp(state) { t0 }.fired(minute.id, noti(), t0)
-        val restarted = CatchUp(state) { t0 + 30 * sec }
+        CatchUp(state, Stamps(state)) { t0 }.fired(minute.id, noti(), t0)
+        val restarted = CatchUp(state, Stamps(state)) { t0 + 30 * sec }
         val verdict = { at: Long -> RuleVerdict.whyNot(minute, noti("wake again", at = at), CallTracker()) { restarted.lastFired(it) } }
         assertEquals("cooldown", verdict(t0 + 30 * sec))
         assertNull(verdict(t0 + 60 * sec))
