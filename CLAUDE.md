@@ -673,8 +673,10 @@ Offline: `svc wifi disable` and `svc data disable`.
     wall readings move to what the clock reads now, and a time from an earlier boot moves into this one
     (clock since boot below 0). The file is written when one moved by more than a minute or into this
     boot. So a clock put right (or set) before a reboot does not count after it - unless it was set
-    after the last run, which nothing tells from the time the phone was off. Without a boot count (-1)
-    a time from an earlier boot keeps its own clock since boot, the only sign of a reboot then.
+    after the last run, or by the reboot itself, which nothing tells from the time the phone was off
+    (the emulator takes the host's time at every boot: a clock set back a day before `adb reboot` makes
+    whatever waits a day older, so a test of a reboot sets the clock right first). Without a boot count
+    (-1) a time from an earlier boot keeps its own clock since boot, the only sign of a reboot then.
   - **Retry-After as an HTTP date** counts from the answer's own `Date` header where it has one
     (`Delivery.retryAfter`), else from the phone's clock: a phone a day behind read any date as a
     day's pause (cut to 24 h), and the call waited until it was dropped.
@@ -685,7 +687,18 @@ Offline: `svc wifi disable` and `svc data disable`.
     Retry-After is cut once, the server can say it again), a call never tried at once. The start writes
     format 2 at once, so the next one does not read the old times again. A build with format 1 reading
     format 2 leaves every call out (it reads `created` as a number): a downgrade loses what waits.
-  - Unit-tested (`WebhookClockTest`, `OutboxTest`, `MomentTest`).
+  - Unit-tested (`WebhookClockTest`, `OutboxTest`, `MomentTest`). Verified on the emulator (2026-12-05,
+    API 35, debug build, `umai_test` with `-read-only`, a local test server answering from a list): a
+    format-1 file with three calls was format 2 at once after the start, the due call went out at once
+    ("Sent 2 min after the notification"), the waiting one kept what was left of its pause (85.7 of
+    90 s). The clock set back a day while two waited: a Retry-After of 40 s came after 41 s, the next
+    answer's Retry-After date (the phone a day behind the server's `Date`) after 31 s, the other call
+    on time, and the log read "Got through on attempt 3, 2 min after the notification". A 503 with
+    Retry-After 120 s, then `adb reboot` (boot count 16 -> 17, the clock right): sent 120 s after the
+    first attempt. A start in boot 17 moved a file's boot-16 times into boot 17 (to the boot, as its
+    uptime was more than the wall clock said). Right after the reboot the debug build's `App.onCreate`
+    ran ~20 s after its process started (class verification on the loaded emulator): the file is
+    rewritten only then.
   Verified on the emulator (2026-12-05, API 35, a second AVD beside a running `umai_test`, a local
   test server): 503, 503, 429 with Retry-After 8 s, 200 came at 0, 5, 15 and 35 s, the log said
   "will retry" once and "Got through on attempt 4"; a process killed after a 503 with Retry-After
