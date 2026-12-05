@@ -277,7 +277,8 @@ Emulator `umai_test` (API 35, a Pixel Tablet profile: 2560x1600, landscape, smal
 Grant access with `adb shell cmd notification allow_listener <pkg>/io.github.niklasvelo.wakeonnoti.system.NotiListener`,
 fake notifications with `adb shell cmd notification post -t Title tag "'text with spaces'"`
 (the inner quotes matter: adb's remote shell splits arguments again). After `adb root` it posts
-nothing (`NameNotFoundException: root` in logcat): `adb unroot` first.
+nothing (`NameNotFoundException: root` in logcat): `adb unroot` first. `umai_test`'s quick-boot snapshot can come up
+with adbd as root already (`adb shell id`).
 The debug build is `io.github.niklasvelo.wakeonnoti.debug` and debuggable, so a test
 config can be pushed with `run-as <pkg> sh -c 'cat > files/config.json'`.
 Debug builds also carry `DebugHooks` (src/debug, never in release): `adb shell am broadcast
@@ -547,7 +548,7 @@ Offline: `svc wifi disable` and `svc data disable`.
     one fired. Opening the app replaced `updateCheckedAt` with `updateChecked` [time, elapsed, 17].
     Unit tests only: the repair backoff (repairs do not fail on the emulator) and the background check
     itself (debug builds skip it). Read the app's log a few seconds after the event: it is written 3 s
-    after its first new entry.
+    after its first new entry, notification entries alone up to a minute later (#1432).
 - **A title part is a repeat only as whole words of a longer one** (`NotiEvent.join`, task #1431): by
   letters alone the sender "Anna" vanished in the group "Annabell's party". The text is joined alike.
 - **Group summaries are skipped** - they repeat their children.
@@ -616,13 +617,24 @@ Offline: `svc wifi disable` and `svc data disable`.
     uncaught exception handler waits up to 1 s for the write, then hands on to Android's); the updater
     before it commits an install (waits up to 2 s: an update without a prompt kills the process).
     Notification entries come only through the bound listener, and the process holds no other
-    component; without the listener it is cached and frozen 10 s later.
+    component; without the listener it is cached and frozen 10 s later. **UI_HIDDEN comes only once the
+    process falls to "important background" or below:** with the listener bound (procState 5), Home
+    brings none (`pendingUiClean=true` in `dumpsys activity processes`); it comes at once when the listener
+    unbinds after the app was on screen. `am send-trim-memory` refuses a process with a bound listener
+    ("foreground process").
   - **Accepted:** a process killed outright while the listener is bound (force stop, `adb install`, the
     system short of memory: no callback) loses the notification entries of up to the last minute, the
     other kinds up to 3 s, as before.
   - The timer waits by System.nanoTime, the executor's own clock, which stops in deep sleep: a waiting
     entry may wait for the phone to wake up. It is in memory meanwhile.
   - A write takes every entry added before it starts; one added while it runs gets a write of its own.
+  - Verified on the emulator (2026-12-05, API 35, debug build, `umai_test` with `-read-only`, log.json's
+    mtime and inode read every second): 50 posts with new words under one key, one every 3 s for 144 s,
+    made 3 writes, 60 s apart (before: one every 3 s), and all 50 were in the file; a single post a
+    minute after the last write was in it within 5 s; a waiting entry was in it at once after
+    `disallow_listener` and after `am crash` (the restarted process then logged it again as caught up,
+    #1420's accepted case). Not on a device: the updater's flush, an entry of another kind bringing the
+    write forward (unit-tested).
 - **Compose text needs a Surface.** AlarmActivity drew a bare Column with a
   background, and all text came out black on black (LocalContentColor default).
 - **No BOM in JSON or .env.** Windows PowerShell 5.1 `Set-Content -Encoding utf8`

@@ -26,8 +26,9 @@ class App : Application() {
     }
 
     /**
-     * The app left the screen (UI_HIDDEN), or memory is short: with neither the listener nor a job
-     * holding it, the process is frozen 10 s later and may be killed while frozen. The log goes first.
+     * UI_HIDDEN: the app was on screen and nothing holds the process any more (Android sends it only
+     * then, not on Home while the listener is bound), or memory is short. A process nothing holds is
+     * frozen 10 s later and may be killed while frozen: the log goes first.
      */
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
