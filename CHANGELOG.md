@@ -33,6 +33,8 @@ Status and reliability:
 - It also says whether the keep-alive service really runs, and if not, why.
 - The background check now stays awake long enough to repair a lost notification listener.
 - Switched off notification access is reported once, not again and again.
+- A notification that stays and keeps changing, such as a music player's or navigation's, is one
+  entry in the log now, so it no longer pushes everything else out of it.
 - Setting the phone's clock back no longer holds up cooldowns, repairs or update checks.
 - On Xiaomi, Huawei, Honor, OnePlus, Oppo, realme and vivo phones, a tip now says what to allow so
   that the phone does not stop the app.

@@ -51,8 +51,10 @@ with an **Install update** button, and your rules and settings are kept.
     is sent again later, for up to 24 hours ([delivery](#webhook-examples)). The editor warns (and
     asks once more when you save) if a password or token would go over plain `http://`
 - **Log** – every incoming notification (kept only on the phone) and every rule that
-  fired. A call also lists what its notification carried and what each rule made of it. Tap an
-  entry to see all of it, long-press to copy it, *+ Rule* builds a rule from a notification.
+  fired. A notification that stays and keeps changing (a music player, navigation) is one entry,
+  with how often it changed. A call also lists what its notification carried and what each rule
+  made of it. Tap an entry to see all of it, long-press to copy it, *+ Rule* builds a rule from a
+  notification.
 - **If the rules cannot be loaded** – should the settings file ever be unreadable, WakeOnNoti
   does not just start empty: a notification and the log say so, and *Settings* offers to **Restore**
   the last state that was read or saved correctly, or to **Discard** it. The offer stays until you
