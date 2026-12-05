@@ -105,15 +105,18 @@ private fun LogRow(e: LogEntry, onCreateRule: (() -> Unit)?) {
         LogKind.INFO -> "Info"
         LogKind.ERROR -> "Problem"
     }
-    val time = DateUtils.formatDateTime(
-        context, e.time,
-        DateUtils.FORMAT_SHOW_TIME or (if (DateUtils.isToday(e.time)) 0 else DateUtils.FORMAT_SHOW_DATE),
+    fun time(at: Long) = DateUtils.formatDateTime(
+        context, at,
+        DateUtils.FORMAT_SHOW_TIME or (if (DateUtils.isToday(at)) 0 else DateUtils.FORMAT_SHOW_DATE),
     )
+    // a notification that stays (a music player) is one entry, showing its newest update
+    val updates = (e.count - 1).let { if (it > 0) " · updated $it time${if (it == 1) "" else "s"} since ${time(e.first)}" else "" }
+    val header = "$kind · ${time(e.time)}$updates"
     Row(
         Modifier.fillMaxWidth()
             .combinedClickable(
                 onClick = { expanded = !expanded },
-                onLongClick = { copy(context, listOf("$kind · $time", e.title, e.text, e.pkg).filter { it.isNotBlank() }.joinToString("\n")) },
+                onLongClick = { copy(context, listOf(header, e.title, e.text, e.pkg).filter { it.isNotBlank() }.joinToString("\n")) },
             )
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -123,7 +126,7 @@ private fun LogRow(e: LogEntry, onCreateRule: (() -> Unit)?) {
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text("$kind · $time", style = MaterialTheme.typography.labelSmall, color = color)
+            Text(header, style = MaterialTheme.typography.labelSmall, color = color)
             Text(e.title, style = MaterialTheme.typography.bodyMedium, maxLines = if (expanded) Int.MAX_VALUE else 2,
                 overflow = TextOverflow.Ellipsis)
             if (e.text.isNotBlank()) {

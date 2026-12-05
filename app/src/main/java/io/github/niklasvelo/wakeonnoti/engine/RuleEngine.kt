@@ -87,7 +87,10 @@ object RuleEngine {
                 "\n\n" + e.callDetails() + verdicts.joinToString("") { (r, why) -> "\n“${r.label}”: ${why ?: "fires"}" }
             } else ""
             val late = if (caughtUp) "\n\n" + lateNote(context, e) else ""
-            EventLog.add(LogKind.NOTIFICATION, listOf(e.appName, e.title).filter { it.isNotBlank() }.joinToString(": "), e.text + details + late, e.pkg)
+            EventLog.add(
+                LogKind.NOTIFICATION, listOf(e.appName, e.title).filter { it.isNotBlank() }.joinToString(": "),
+                e.text + details + late, e.pkg, key = e.logKey,  // a music player's updates are one entry
+            )
         }
         val fits = verdicts.filter { it.second == null }
         // a call updates its notification while it rings: it may have fired already, under other words

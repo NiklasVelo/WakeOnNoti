@@ -83,7 +83,8 @@ the policy current at the time, these are from memory:
   `Credentials.kt` (a webhook's passwords and tokens: the http:// warning, masking for logs, the markers
   in config.json and exports; no Android, unit-tested),
   `EventLog.kt` (filesDir/log.json, newest first, 200 entries), `LogWrites.kt` (when log.json is written:
-  in batches; no Android, unit-tested), `Stamps.kt` (the times every
+  in batches; no Android, unit-tested), `LogMerge.kt` (where an entry goes: a notification that stays is
+  one entry; no Android, unit-tested), `Stamps.kt` (the times every
   notification moves, written at most once a minute; no Android, unit-tested), `Moment.kt` (a moment by
   the wall clock, the clock since boot and the boot number, how long ago it was, and the same moment on
   today's clocks; no Android, unit-tested).
@@ -642,6 +643,36 @@ Offline: `svc wifi disable` and `svc data disable`.
     `disallow_listener` and after `am crash` (the restarted process then logged it again as caught up,
     #1420's accepted case). Not on a device: the updater's flush, an entry of another kind bringing the
     write forward (unit-tested).
+- **A notification that stays is one entry in the log (AutoAI task #1438).** The log keeps 200 entries.
+  With "Log incoming notifications" on, a music player whose notification gets new words with every
+  track (or navigation, a download: every few seconds) added an entry each time and pushed everything
+  else out within minutes, the rules that fired and the problems included; #1432 only wrote it less
+  often. Now the updates of a notification that stays are one entry (`LogMerge`): the next takes its
+  place at the top with its newest title and text, `count` one more and the `first` it had; the log
+  screen shows "updated N times since ...". Which ones: `NotiEvent.logKey`, ongoing or a foreground
+  service's (a playing music player's is the latter and need not be ongoing, see "Ongoing" below), never
+  a call or a missed call.
+  - **Why merging and not a share of the 200 for each kind:** a share would keep the rules that fired
+    and the problems, but the player would still push out every other notification, and a notification's
+    entry is how one tells that Android delivered it (README, "If alarms don't fire"). Merging takes the
+    cause away and leaves the log as it was otherwise: one list, 200 entries, the same file size. The
+    cost: the earlier words of such a notification are not in the log; a rule that fired on them has an
+    entry of its own with them.
+  - **Why not any notification updated quickly:** a chat's or a mail app's notification updated under
+    one key is a new message each time, and its entry is what shows it came; a time window would also
+    have to go by the clock since boot (see "Durations go by the clock since boot"). Not covered so: a
+    notification that does not stay but changes every few seconds, and many notifications under
+    different keys. They push the rest out as before.
+  - Calls keep an entry per post: ringing and answered come under one key, and each entry says what it
+    carried and what each rule made of it.
+  - log.json holds `key`, `count` and `first` for such entries only. An older version reads the file and
+    leaves them out; an entry from before reads as one of its own. After a restart the next update goes on
+    in the entry it had. A notification dismissed and posted again under its key goes on in it too.
+  - It goes when it is the oldest of the 200, like any other; the next update starts a new one.
+  - When log.json is written (#1432) is unchanged: a merged update counts as a notification entry.
+  - Unit-tested (`LogMergeTest`), not run on a device. That a foreground service's notification reaches
+    the listener with FLAG_FOREGROUND_SERVICE, ongoing or not, was seen on the emulator (2026-11-05, the
+    "Ongoing" detail below).
 - **Compose text needs a Surface.** AlarmActivity drew a bare Column with a
   background, and all text came out black on black (LocalContentColor default).
 - **No BOM in JSON or .env.** Windows PowerShell 5.1 `Set-Content -Encoding utf8`

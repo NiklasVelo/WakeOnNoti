@@ -72,6 +72,16 @@ data class NotiEvent(
 
     val isMissedCall get() = category == CATEGORY_MISSED_CALL
 
+    /**
+     * The key under which the log holds one entry for all updates of this notification ([LogMerge]), or
+     * "": an entry of its own. A notification that stays ([ongoing], or a foreground service's, as a
+     * music player's is) gets its key; its updates are the same thing changing. Never a call: its
+     * entries say, post by post, what it carried and what each rule made of it, ringing then answered
+     * under the same key. Not a notification that comes and goes (a chat, a mail), however quick: each
+     * post of it can be a new message, and its entry is how one tells that Android delivered it.
+     */
+    val logKey get() = if ((ongoing || foregroundService) && !isCall && !isMissedCall) key else ""
+
     /** The phone is in a call already (answered, or dialling out), by [audioMode]. */
     val inCall get() = audioMode == MODE_IN_CALL || audioMode == MODE_IN_COMMUNICATION
 
