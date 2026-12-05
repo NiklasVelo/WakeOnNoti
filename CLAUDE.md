@@ -66,7 +66,8 @@ the policy current at the time, these are from memory:
 - Privacy policy URL and the Data safety form: notification content is processed on
   the device; it leaves only through rules the user configures (webhook). No server of
   our own and no account are involved any more.
-- targetSdk must meet Play's current minimum at submission time.
+- targetSdk must meet Play's current minimum at submission time (36 for new apps and updates since 2026-08-31;
+  the app has it since #1414).
 
 ## Layout (`app/src/main/java/io/github/niklasvelo/wakeonnoti/`)
 
@@ -119,14 +120,51 @@ the policy current at the time, these are from memory:
 - `ui/` - plain screen stack in `MainActivity` (no nav library). `ContactChips` opens the system
   contact picker.
 
+## Versions
+
+AutoAI task #1414 (2026-12-05), after the build had stood still since 0.1 (AGP 8.6.1, Gradle 8.9, Kotlin 2.0.20).
+
+| | before | now |
+|---|---|---|
+| Gradle | 8.9 | 9.8.2 |
+| Android Gradle plugin | 8.6.1 | 9.4.1 |
+| Kotlin, and its Compose compiler plugin | 2.0.20 | 2.5.0 |
+| Compose BOM | 2024.12.01 | 2026.12.00 |
+| compose ui / material3 / material-icons-core | 1.7.6 / 1.3.1 / 1.7.6 | 1.13.1 / 1.5.0 / 1.7.8 |
+| activity-compose / core-ktx | 1.9.3 / 1.13.1 | 1.13.0 / 1.19.1 |
+| compileSdk | 35 | 37.1 |
+| minSdk, JDK, junit, org.json (tests) | 26, 17, 4.13.2, 20240303 | the same |
+
+- **Gradle, AGP and Kotlin move together,** by the support table of the Kotlin Gradle plugin
+  (kotlinlang.org, "Configure a Gradle project"), not each to its newest. Kotlin 2.5.0 names Gradle 8.14-9.8.1 and AGP
+  8.8.2-9.4.1; of those lines the last patch was taken (Gradle 9.8.2). Gradle 9.9.3 and AGP 9.5.3 were out, without
+  a Kotlin that names them; lint's `AndroidGradlePluginVersion` warning about Gradle 9.9.3 is that, and stays.
+  AutoAI-App went the same way in its task #1013 (`docs/build-tools.md` there), one Kotlin earlier.
+- **AGP 9 compiles Kotlin itself:** no `org.jetbrains.kotlin.android` plugin and no `kotlinOptions` any more,
+  `jvmTarget` follows `targetCompatibility`. The compiler's version is the `buildscript` classpath line of the root
+  `build.gradle`; it has to be the compose plugin's version too.
+- **The unit tests' compile classpath has `android.jar` first since AGP 9,** and so Android's org.json stubs, while
+  the tests run against the `testImplementation` org.json. `AutoAiLeftoversTest`'s `keySet()` did not compile. The
+  `KotlinCompile` block of `app/build.gradle` puts the real one back in front; no test is changed to fit the stubs.
+- **There is no `testReleaseUnitTest` since AGP 9**, so no `releaseUnitTestRuntimeClasspath` to lock either.
+- **compileSdk 37.1** is what Compose 1.13 asks for in its AAR metadata; it only says which APIs the code may name.
+  What a phone does goes by targetSdk: "targetSdk" below. The SDK Platform 37.1 was already on the PC (AutoAI-App).
+- **What else changed in the APK:** the libraries brought navigationevent, window, savedstate-compose, graphics-shapes
+  and kotlinx-serialization-core along (release classpath 81 -> 103 modules, the build's own 146 -> 113). The release
+  manifest gained two optional `uses-library` lines of `androidx.window` and nothing else: no permission, no component.
+  The release APK grew from 1.32 to 1.54 MB.
+- **New warnings, not errors:** lint's `UseKtx` (15, `SharedPreferences.edit`/`String.toUri`), new with AGP 9's lint;
+  Kotlin 2.5's unused-return-value check on the `runCatching { }` that swallow on purpose; material3's deprecated
+  `Slider` overload (`RuleEditor`). `bundleOf`, deprecated in core-ktx 1.19, was replaced (`AlarmInfo.toBundle`).
+
 ## Dependency locks
 
 Gradle's dependency locking (AutoAI's task #1227): every version the build resolves to stands in a lockfile that is
 committed, and a build that resolves to another one stops. AutoAI's vulnerability watch reads them to tell what the APK
 holds from what only the tests and the build use.
 
-- `app/gradle.lockfile`: `releaseRuntimeClasspath` (what the APK is built from) and the two unit test classpaths
-  (`app/build.gradle`). `buildscript-gradle.lockfile`: the build's own classpath, the plugins and what they bring (root
+- `app/gradle.lockfile`: `releaseRuntimeClasspath` (what the APK is built from) and the unit test classpath
+  `debugUnitTestRuntimeClasspath` (`app/build.gradle`; AGP 9 has unit tests for the debug build only). `buildscript-gradle.lockfile`: the build's own classpath, the plugins and what they bring (root
   `build.gradle`).
 - **After a new, updated or removed library or plugin**, write them again and read the diff:
   `.\gradlew :app:dependencies --write-locks` (it writes both files).
@@ -135,12 +173,15 @@ holds from what only the tests and the build use.
   asks for a lower one is satisfied by it. Write the lock again.
 - **A configuration that is not named in `app/build.gradle` is not locked** (a `debugImplementation` or a
   `releaseImplementation` of its own would need its classpath there).
+- **A configuration that goes away keeps its lines:** `--write-locks` rewrites only what it resolves. After AGP 9
+  took `releaseUnitTestRuntimeClasspath` away, its old versions stayed in the file; delete both lockfiles, then write.
 - **The wrapper** checks Gradle's own ZIP (`distributionSha256Sum`). A new Gradle goes in with
   `.\gradlew wrapper --gradle-version <v> --gradle-distribution-sha256-sum <sum from gradle.org/release-checksums>`,
   run twice, so that the new version writes the JAR and the scripts too.
 - Switched on on 2026-12-01 with no change of what is built: the same modules in the same versions on all four
   classpaths before and after (81 release, 84 for each unit test run, 146 of the build), and a release APK (debug key,
-  from `clean`) whose 70 entries were byte for byte those of the one built just before.
+  from `clean`) whose 70 entries were byte for byte those of the one built just before. Since #1414: 103 release,
+  106 unit tests, 113 of the build; the release APK has 85 entries.
 
 ## Testing
 

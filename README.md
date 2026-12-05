@@ -256,7 +256,7 @@ check against this repository.
 
 ## Building
 
-Android Studio, or: JDK 17 + Android SDK 35, then `gradlew assembleRelease`.
+Android Studio, or: JDK 17 + Android SDK Platform 37.1, then `gradlew assembleRelease`.
 Without the owner's signing key the release build is signed with your debug key – it runs
 fine, but cannot update an install of the published APK (Android requires the same key).
 

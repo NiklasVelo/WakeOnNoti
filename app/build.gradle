@@ -1,6 +1,5 @@
 plugins {
     id 'com.android.application'
-    id 'org.jetbrains.kotlin.android'
     id 'org.jetbrains.kotlin.plugin.compose'
 }
 
@@ -33,7 +32,13 @@ def appVersionCode = {
 
 android {
     namespace 'io.github.niklasvelo.wakeonnoti'
-    compileSdk 35
+    // 37.1 is what Compose 1.13 (the BOM below) must be compiled against. It only says which APIs the code may name; what a phone
+    // does with the app goes by targetSdk (below).
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     signingConfigs {
         release {
@@ -81,34 +86,48 @@ android {
         buildConfig true
         compose true
     }
+    // Kotlin's jvmTarget follows targetCompatibility (AGP 9's built-in Kotlin)
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
 }
 
 // Dependency locking (CLAUDE.md, "Dependency locks"): what the release APK is built from, and what the unit tests run on, are
-// held to gradle.lockfile. configureEach, as AGP makes the variants' classpaths after this script has run.
-def locked = ['releaseRuntimeClasspath', 'debugUnitTestRuntimeClasspath', 'releaseUnitTestRuntimeClasspath']
+// held to gradle.lockfile. configureEach, as AGP makes the variants' classpaths after this script has run. Since AGP 9 there are
+// unit tests for the debug build only (no testReleaseUnitTest), so no release unit test classpath either.
+def locked = ['releaseRuntimeClasspath', 'debugUnitTestRuntimeClasspath']
 configurations.configureEach { configuration ->
     if (configuration.name in locked) {
         configuration.resolutionStrategy.activateDependencyLocking()
     }
 }
 
+// the org.json the unit tests are compiled against and run against (see below the dependencies)
+def testOrgJson = 'org.json:json:20240303'
+
 dependencies {
-    implementation platform('androidx.compose:compose-bom:2024.12.01')
+    implementation platform('androidx.compose:compose-bom:2026.12.00')
     implementation 'androidx.compose.ui:ui'
     implementation 'androidx.compose.material3:material3'
     implementation 'androidx.compose.material:material-icons-core'
-    implementation 'androidx.activity:activity-compose:1.9.3'
-    implementation 'androidx.core:core-ktx:1.13.1'
+    implementation 'androidx.activity:activity-compose:1.13.0'
+    implementation 'androidx.core:core-ktx:1.19.1'
 
     // unit tests (app/src/test, gradlew testDebugUnitTest) only, never in the APK. org.json is
     // part of Android, but on the JVM the tests would see only its stubs.
     testImplementation 'junit:junit:4.13.2'
-    testImplementation 'org.json:json:20240303'
+    testImplementation testOrgJson
+}
+
+// A unit test runs against the org.json above, so it has to be compiled against it too. AGP 9 puts android.jar first on that one
+// compile classpath, and its org.json (only stubs, older) would be what the tests are compiled against. This puts the real one back
+// in front, as it was up to AGP 8. The app itself compiles against Android's.
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach { compile ->
+    if (compile.name.endsWith("UnitTestKotlin")) {
+        def real = configurations.detachedConfiguration(dependencies.create(testOrgJson))
+        compile.libraries.setFrom([real] + compile.libraries.from.toList())
+    }
 }
 
 // BackupRulesTest reads the manifest and the backup rules as plain files. Declared as inputs, a

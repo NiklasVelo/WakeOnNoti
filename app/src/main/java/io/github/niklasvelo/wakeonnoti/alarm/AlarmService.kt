@@ -22,7 +22,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
-import androidx.core.os.bundleOf
 import io.github.niklasvelo.wakeonnoti.R
 import io.github.niklasvelo.wakeonnoti.data.EventLog
 import io.github.niklasvelo.wakeonnoti.data.Rule
@@ -49,11 +48,12 @@ data class AlarmInfo(
 ) {
     val summary get() = listOf(app, title).filter { it.isNotBlank() }.joinToString(": ")
 
-    fun toBundle() = bundleOf(
-        "rule" to rule, "app" to app, "title" to title, "text" to text, "soundUri" to soundUri,
-        "useSystemVolume" to useSystemVolume, "volume" to volume,
-        "vibrate" to vibrate, "autoStopMin" to autoStopMin, "at" to at, "key" to key,
-    )
+    /** Read back by [from], with the same types (core-ktx 1.19 deprecates bundleOf, which picked them by the value). */
+    fun toBundle() = Bundle().apply {
+        putString("rule", rule); putString("app", app); putString("title", title); putString("text", text)
+        putString("soundUri", soundUri); putBoolean("useSystemVolume", useSystemVolume); putInt("volume", volume)
+        putBoolean("vibrate", vibrate); putInt("autoStopMin", autoStopMin); putLong("at", at); putString("key", key)
+    }
 
     companion object {
         fun of(rule: Rule, e: NotiEvent, a: RuleAction.Alarm) = AlarmInfo(

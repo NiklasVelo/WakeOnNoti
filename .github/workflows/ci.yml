@@ -21,7 +21,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # 17: what the Android Gradle plugin 8 needs and what app/build.gradle compiles for
+      # 17: what the Android Gradle plugin 9 and Gradle 9 need and what app/build.gradle compiles for
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin

@@ -2,14 +2,25 @@
 // resolves to another one stops. This is the build's own classpath, the plugins and what they bring (buildscript-gradle.lockfile);
 // the app's release and test classpaths are in app/build.gradle. After a new or updated library or plugin, write them again
 // (CLAUDE.md, "Dependency locks").
+//
+// AGP 9 compiles Kotlin itself ("built-in Kotlin"), so there is no org.jetbrains.kotlin.android plugin any more. The compiler it
+// brings along is older than the one wanted here: the classpath line sets its version, which has to be the compose plugin's too.
 buildscript {
     configurations.classpath {
         resolutionStrategy.activateDependencyLocking()
     }
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0'
+    }
 }
 
+// Gradle, AGP and Kotlin move together, and the newest of each need not go together: they are picked by the support table of the
+// Kotlin Gradle plugin (CLAUDE.md, "Versions").
 plugins {
-    id 'com.android.application' version '8.6.1' apply false
-    id 'org.jetbrains.kotlin.android' version '2.0.20' apply false
-    id 'org.jetbrains.kotlin.plugin.compose' version '2.0.20' apply false
+    id 'com.android.application' version '9.4.1' apply false
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.5.0' apply false
 }
