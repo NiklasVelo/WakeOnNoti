@@ -78,7 +78,9 @@ the policy current at the time, these are from memory:
   `Credentials.kt` (a webhook's passwords and tokens: the http:// warning, masking for logs, the markers
   in config.json and exports; no Android, unit-tested),
   `EventLog.kt` (filesDir/log.json, newest first, 200 entries), `Stamps.kt` (the times every
-  notification moves, written at most once a minute; no Android, unit-tested).
+  notification moves, written at most once a minute; no Android, unit-tested), `Moment.kt` (a moment by
+  the wall clock, the clock since boot and the boot number, and how long ago it was; no Android,
+  unit-tested).
 - `engine/` - `NotiEvent` (flattens a notification to title/text, plus its people and call signals;
   `ringing` decides whether a call is the caller calling, `callDetails()` is the call's log text),
   `Matcher` (`whyNot` says why a rule does not fit, for the log),
@@ -93,7 +95,8 @@ the policy current at the time, these are from memory:
   call's details and every rule's verdict).
 - `system/` - `NotiListener` (the NotificationListenerService; `isLive()` is the real
   binding check), `ListenerDoctor` (self-check every 2 min + on resume/boot/job, repair
-  ladder, outage notification, the status the UI shows), `Health` (permission checks,
+  ladder, outage notification, the status the UI shows), `RepairBackoff` (the doctor's pause between
+  automatic repairs; no Android, unit-tested), `Health` (permission checks,
   fix intents, `rebind()`/`nudge()`), `RebindNudge` (dummy component the nudge flips),
   `Watchdog` (15-min job, the one-shot check job after a disconnect, boot receiver, optional
   keep-alive FGS), `KeepAliveStart` (whether that FGS runs, why not, and its status line; no
@@ -383,22 +386,44 @@ Offline: `svc wifi disable` and `svc data disable`.
   (`ExemptServicesLiveData`), and Settings then greys the switch out (One UI hides it). The old
   check stayed red on the owner's A17 with nothing to switch (2026-11-03). Verified on the
   emulator: access on -> switch disabled+off; access off -> switch enabled+on.
-- **Durations go by the clock since boot, not the wall clock (AutoAI task #1431).** A clock set back held
-  cooldowns and `Dedupe`'s 30 s until it had caught up. `NotiEvent.elapsed` (SystemClock.elapsedRealtime;
+- **Durations go by the clock since boot, not the wall clock (AutoAI tasks #1431, #1434).** A clock set
+  back held cooldowns and `Dedupe`'s 30 s until it had caught up, and so it did the catch-up stamp, the
+  doctor's repair backoff (its 10 s wait held the doctor's thread) and the updater's 6-hour background
+  check. `NotiEvent.elapsed` (SystemClock.elapsedRealtime;
   `postedAt` for what a reconnect finds) is what both are measured by, `NotiEvent.time` stays the wall
   clock for what is shown, sent and compared with post times. `elapsed` differs with every post:
   whatever is keyed on a whole `NotiEvent` has to leave it out (`CatchUp.judgedAs`), and a test that
-  copies an event with a new `time` has to give it a new `elapsed`. `CatchUp` keeps a rule's last firing as
-  [time, elapsed, boot number]; after a reboot it goes by the wall clock, but never by less than the
-  uptime. Still on the wall clock: the catch-up stamp (compared with `sbn.postTime`), the doctor's
-  repair backoff and wait, the updater's 6-hour background check. **The cooldown had hidden a second
-  problem:** after a clock set back every notification still showing looked newer than the stamp, so a
-  reconnect replayed them; with the cooldown running on, an old one rang (emulator). `CatchUp.plan`
-  now takes a post time more than a minute ahead of the clock as known. To set the emulator's clock:
-  `settings put global auto_time 0`, `adb root`, `date -u MMDDhhmmYYYY.ss`, `adb unroot`.
-  Verified on the emulator (2026-12-05, API 35, debug build, the clock set back by a day): cooldown
-  and the 30 s ran out on time, the cooldown also across a killed process; an update and a restart
-  replayed nothing old, a dropped listener still caught up. Across a reboot: unit tests only.
+  copies an event with a new `time` has to give it a new `elapsed`.
+  - **What has to last a while is a `Moment`** [time, elapsed, boot number] (`Store.now()`), and
+    `Moment.ageAt` says how long ago it was: within its boot by the clock since boot, after a reboot by
+    the wall clock but never by less than the uptime, so with the clock set back it is over that long
+    after the boot at the latest. Without a boot count (-1) a reboot shows only while the phone has been
+    up for less than back then. Kept so: a rule's last firing (`CatchUp`, JSON), the catch-up stamp (three
+    longs in the prefs, `listenerLiveUntil`/`listenerLiveElapsed`/`listenerLiveBoot`, which `Stamps`
+    writes together), the last update check (`updateChecked`, JSON). The doctor's `RepairBackoff` is
+    one in memory only: a new process, so every reboot, repairs at once.
+  - **Old forms:** 0.4.1's `updateCheckedAt` (wall clock) counts as from before this boot
+    (`Moment.byWallClock`), so a phone up 6 hours checks once right after the update to this version; the
+    next check removes it. A stamp by the wall clock alone (builds after 0.4.1 only) counts as it did,
+    once, and not at all if it is ahead of the clock.
+  - **The stamp is compared with post times**, which are by the wall clock as it read at the post.
+    `CatchUp.since` puts it on today's clock by the clock since boot where that is more than a minute
+    before the wall reading (the clock was set back since), else keeps the wall reading (small
+    corrections; a clock set forward, so what came before the change still counts as new); after a
+    reboot at most the boot. A post time does not say which reading it was taken by: what was posted
+    in the span the clock was set back by, before the stamp, looks newer; `plan` takes it as known only
+    if it is more than a minute ahead of the clock. Dedupe and `handled` keep the rest from ringing
+    twice - not one that a cooldown held back, after a process death (judged by its post time again).
+  - Still on the wall clock: the webhook queue's backoff and its 24 hours (`WebhookQueue.now`, the
+    times kept in its file); `KeepAliveStart`'s "refused at" is for display only.
+  - **The cooldown had hidden a second problem:** after a clock set back every notification still
+    showing looked newer than the stamp, so a reconnect replayed them; with the cooldown running on, an
+    old one rang (emulator). `CatchUp.plan` now takes a post time more than a minute ahead of the clock
+    as known. To set the emulator's clock: `settings put global auto_time 0`, `adb root`,
+    `date -u MMDDhhmmYYYY.ss`, `adb unroot`.
+  - Verified on the emulator (2026-12-05, API 35, debug build, the clock set back by a day): cooldown
+    and the 30 s ran out on time, the cooldown also across a killed process; an update and a restart
+    replayed nothing old, a dropped listener still caught up. Across a reboot: unit tests only.
 - **A title part is a repeat only as whole words of a longer one** (`NotiEvent.join`, task #1431): by
   letters alone the sender "Anna" vanished in the group "Annabell's party". The text is joined alike.
 - **Group summaries are skipped** - they repeat their children.

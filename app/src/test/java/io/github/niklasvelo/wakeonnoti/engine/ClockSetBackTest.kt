@@ -12,9 +12,12 @@ import org.junit.Test
 /**
  * The phone's clock set back (AutoAI task #1431): cooldowns and the 30 seconds after a dismissal go
  * by the clock since boot, which nobody can set, so neither lasts until the wall clock has caught up.
+ * Nor does the time a reconnect catches up from (task #1434): what came after the clock was set back
+ * during an outage, or since a reboot, is caught up.
  */
 class ClockSetBackTest {
     private val sec = 1_000L
+    private val min = 60 * sec
     private val day = 86_400 * sec
 
     private class MapState : CatchUp.State, Stamps.State {
@@ -42,16 +45,45 @@ class ClockSetBackTest {
             up += ms
         }
 
+        /** What rang, by text. */
+        val rang = mutableListOf<String>()
+
         fun noti(key: String, text: String) =
             NotiEvent(pkg = "org.example.chat", appName = "Chat", title = "Anna", text = text, key = key, time = wall, elapsed = up)
 
         /** RuleEngine's path: null when the rule fired, else why not. */
-        fun post(key: String = "a", text: String = "wake up"): String? {
-            val e = noti(key, text)
-            if (!dedupe.isNew(e)) return "no news"
+        fun post(key: String = "a", text: String = "wake up"): String? = handle(noti(key, text))
+
+        private fun handle(e: NotiEvent): String? {
+            if (!dedupe.isNew(e)) {
+                catchUp.heldBack(e, listOf(rule))
+                return "no news"
+            }
             val why = RuleVerdict.whyNot(rule, e, calls) { catchUp.lastFired(it) }
-            if (why == null) catchUp.fired(rule.id, e)
+            if (why == null) {
+                catchUp.fired(rule.id, e)
+                rang += e.text
+            }
             return why
+        }
+
+        /** onNotificationPosted: a sign of life, then RuleEngine's path. Returns what was posted. */
+        fun handed(key: String, text: String): NotiEvent {
+            catchUp.markLive()
+            return noti(key, text).also { handle(it) }
+        }
+
+        /** onListenerDisconnected: the stamp is written at once. */
+        fun disconnect() = catchUp.markLive(flush = true)
+
+        /** onListenerConnected with [showing], as RuleEngine.onConnected goes on. */
+        fun reconnect(showing: List<NotiEvent>): CatchUp.Plan {
+            val since = catchUp.connected()
+            val plan = catchUp.plan(showing, since, wall)
+            dedupe.seed(plan.known + plan.tooOld)
+            plan.replay.forEach { handle(it) }
+            catchUp.caughtUp()
+            return plan
         }
 
         fun dismiss(key: String = "a") = dedupe.forget(key)
@@ -220,5 +252,158 @@ class ClockSetBackTest {
         assertTrue(d.isNew(posted("a", 100 * sec)))
         assertFalse(d.isNew(posted("b", 90 * sec)))
         assertTrue(d.isNew(posted("c", 60 * sec)))
+    }
+
+    // ------------------------------------------------ the catch-up stamp (#1434) --
+
+    @Test
+    fun `the stamp is kept by both clocks with the boot number`() {
+        val p = Phone()
+        p.handed("x", "hello")
+        assertEquals(p.wall, p.state.longs[CatchUp.KEY_LIVE])
+        assertEquals(p.up, p.state.longs[CatchUp.KEY_LIVE_ELAPSED])
+        assertEquals(7L, p.state.longs[CatchUp.KEY_LIVE_BOOT])
+    }
+
+    @Test
+    fun `a clock set back during an outage does not hide what came in it`() {
+        for (killed in listOf(false, true)) {
+            val p = Phone(cooldownSec = 0)
+            p.handed("x", "hello")
+            p.pass(min)
+            p.disconnect()
+            p.pass(min)
+            p.wall -= day
+            p.pass(min)
+            val during = p.noti("w", "wake up")
+            p.pass(5 * min)
+            if (killed) p.restartProcess()
+            val plan = p.reconnect(listOf(during))
+            assertEquals("killed=$killed", listOf(during), plan.replay)
+            assertEquals("killed=$killed", listOf("wake up"), p.rang)
+        }
+    }
+
+    @Test
+    fun `also with the stamp a killed process had not written yet`() {
+        val p = Phone(cooldownSec = 0)
+        p.handed("x", "hello")
+        p.pass(40 * sec)
+        p.handed("y", "hi")  // held only: within the minute of the last write
+        p.restartProcess()
+        p.wall -= day
+        p.pass(min)
+        val during = p.noti("w", "wake up")
+        p.pass(min)
+        p.reconnect(listOf(during))
+        assertEquals(listOf("wake up"), p.rang)
+    }
+
+    @Test
+    fun `what rang before the outage does not ring again, the clock set back a day or a little during a long one`() {
+        for ((back, outage) in listOf(day to 5 * min, 10 * min to 25 * min)) for (killed in listOf(false, true)) {
+            val p = Phone(cooldownSec = 0)
+            val seen = p.handed("a", "wake up")
+            p.pass(min)
+            p.disconnect()
+            p.wall -= back
+            p.pass(outage)
+            if (killed) p.restartProcess()
+            p.reconnect(listOf(seen))
+            assertEquals("back=$back killed=$killed", listOf("wake up"), p.rang)
+        }
+    }
+
+    @Test
+    fun `a small correction of the clock leaves the stamp as the wall clock read it`() {
+        val p = Phone()
+        p.handed("x", "hello")
+        p.pass(min)
+        p.disconnect()
+        val stamp = p.wall
+        p.wall -= 2 * sec
+        p.pass(5 * min)
+        assertEquals(stamp, p.catchUp.connected())
+    }
+
+    @Test
+    fun `a clock set forward during an outage still catches up what came before the change`() {
+        val p = Phone(cooldownSec = 0)
+        p.handed("x", "hello")
+        p.pass(min)
+        p.disconnect()
+        p.pass(2 * min)
+        val before = p.noti("v", "wake up early")
+        p.pass(min)
+        p.wall += 10 * min
+        p.pass(5 * min)
+        val after = p.noti("w", "wake up now")
+        p.pass(min)
+        assertEquals(listOf(before, after), p.reconnect(listOf(after, before)).replay)
+        assertEquals(listOf("wake up early", "wake up now"), p.rang)
+    }
+
+    @Test
+    fun `after a reboot with the clock right, the stamp is the wall clock's`() {
+        val p = Phone(cooldownSec = 0)
+        p.handed("x", "hello")
+        p.pass(min)
+        p.disconnect()
+        val stamp = p.wall
+        p.reboot(off = 10 * min, since = 30 * sec)
+        assertEquals(stamp, p.catchUp.connected())
+    }
+
+    @Test
+    fun `with the clock set back across a reboot, what came since the boot is caught up`() {
+        for (boot in listOf(7, -1)) {
+            val p = Phone(boot = boot, cooldownSec = 0)
+            p.handed("x", "hello")
+            p.pass(min)
+            p.disconnect()
+            p.reboot(off = 10 * sec, since = 20 * sec)
+            p.wall -= day
+            val after = p.noti("w", "wake up")
+            p.pass(10 * sec)
+            assertEquals("boot=$boot", listOf(after), p.reconnect(listOf(after)).replay)
+            assertEquals("boot=$boot", listOf("wake up"), p.rang)
+        }
+    }
+
+    @Test
+    fun `a stamp a build before this one kept by the wall clock alone counts as it did, and is then replaced`() {
+        val p = Phone(cooldownSec = 0)
+        val earlier = p.noti("e", "wake up early")
+        p.pass(min)
+        p.state.longs[CatchUp.KEY_LIVE] = p.wall
+        p.restartProcess()
+        p.pass(2 * min)
+        val during = p.noti("w", "wake up now")
+        p.pass(min)
+        val plan = p.reconnect(listOf(during, earlier))
+        assertEquals(listOf(earlier), plan.known)
+        assertEquals(listOf(during), plan.replay)
+        assertEquals(p.up, p.state.longs[CatchUp.KEY_LIVE_ELAPSED])
+        assertEquals(7L, p.state.longs[CatchUp.KEY_LIVE_BOOT])
+    }
+
+    @Test
+    fun `such a stamp ahead of the clock says nothing, and holds nothing back after it`() {
+        val p = Phone(cooldownSec = 0)
+        p.state.longs[CatchUp.KEY_LIVE] = p.wall + day
+        p.restartProcess()
+        val showing = p.noti("a", "wake up")
+        p.pass(min)
+        assertEquals(listOf(showing), p.reconnect(listOf(showing)).known)
+        assertTrue(p.rang.isEmpty())
+        // the reconnect wrote a whole stamp: the next outage is caught up
+        p.pass(min)
+        p.disconnect()
+        p.pass(min)
+        val during = p.noti("w", "wake up now")
+        p.pass(min)
+        p.restartProcess()
+        assertEquals(listOf(during), p.reconnect(listOf(showing, during)).replay)
+        assertEquals(listOf("wake up now"), p.rang)
     }
 }

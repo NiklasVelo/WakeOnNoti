@@ -30,15 +30,24 @@ class Stamps(private val state: State, private val every: Long = EVERY_MS) {
     }
 
     /** [hold], and then writes what is held if that is due, or in any case with [flush]. */
+    fun set(key: String, time: Long, flush: Boolean = false) = set(mapOf(key to time), flush)
+
+    /**
+     * [set] for values that belong together, such as one [Moment]'s: as they are held together and
+     * every write takes all that is held, what is stored is always one of these sets, never a mix.
+     */
     @Synchronized
-    fun set(key: String, time: Long, flush: Boolean = false) {
-        held[key] = time
+    fun set(values: Map<String, Long>, flush: Boolean = false) {
+        held.putAll(values)
         if (!flush && held.none { due(it.key, it.value) }) return
         val changed = held.filter { state.getLong(it.key) != it.value }
         if (changed.isNotEmpty()) state.putLongs(changed)
     }
 
-    /** Not stored yet, [every] ahead of what is, or behind it: the clock was set back. */
+    /**
+     * Not stored yet, [every] ahead of what is, or behind it: the clock was set back, or (the clock
+     * since boot) the phone rebooted.
+     */
     private fun due(key: String, time: Long): Boolean {
         val stored = state.getLong(key) ?: return true
         return time - stored !in 0 until every

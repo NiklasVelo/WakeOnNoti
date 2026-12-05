@@ -2,6 +2,7 @@ package io.github.niklasvelo.wakeonnoti.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.SystemClock
 import android.util.AtomicFile
 import android.util.Log
 import io.github.niklasvelo.wakeonnoti.engine.label
@@ -54,9 +55,12 @@ object Store {
                 prefs.edit().apply { values.forEach { (key, time) -> putLong(key, time) } }.apply()
         })
     }
-    /** How often this phone has booted (Settings.Global.BOOT_COUNT), -1 if Android does not say: tells CatchUp a reboot. */
+    /** How often this phone has booted (Settings.Global.BOOT_COUNT), -1 if Android does not say: tells a [Moment] a reboot. */
     var bootCount = -1
         private set
+
+    /** Now, by both clocks: what a pause that must not last until a clock set back has caught up is measured from. */
+    fun now() = Moment(System.currentTimeMillis(), SystemClock.elapsedRealtime(), bootCount)
     private val io = Executors.newSingleThreadExecutor()
     private val state = MutableStateFlow(Config())
     private val unreadableState = MutableStateFlow(false)

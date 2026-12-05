@@ -1,8 +1,8 @@
 package io.github.niklasvelo.wakeonnoti.engine
 
+import io.github.niklasvelo.wakeonnoti.data.Moment
 import io.github.niklasvelo.wakeonnoti.data.Rule
 import io.github.niklasvelo.wakeonnoti.data.Stamps
-import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 
@@ -36,11 +36,15 @@ import java.security.MessageDigest
  * - the rules' cooldowns ([lastFired]) are kept here as well, so they hold across that restart.
  * - what was posted before the clock was set back looks newer than a stamp taken since. A post time
  *   more than [CLOCK_SLACK_MS] ahead of the clock gives that away: it is known, not caught up. (One
- *   that came during an outage in which the clock was set back is lost with it.)
+ *   that came during an outage, before the clock was set back in it, is lost with it.)
  *
- * Two clocks. The stamp and the age limit go by the wall clock, as they are compared with Android's
- * post times. A cooldown goes by [monotonic], which nobody can set: by the wall clock, setting it
- * back held the rule until the clock had caught up (AutoAI task #1431).
+ * Two clocks. A cooldown goes by [monotonic], which nobody can set: by the wall clock, setting it
+ * back held the rule until the clock had caught up (AutoAI task #1431). The stamp is kept by both
+ * clocks as well ([Moment]), as the time it was taken is compared with Android's post times, which
+ * are by the wall clock as it was at the post: it is put on the wall clock as it reads at the
+ * reconnect ([since]). Kept by the wall clock alone, a clock set back during an outage made all that
+ * came in it look older than the stamp, and nothing was caught up until the clock had passed it
+ * (task #1434). The age limit goes by the wall clock: the post times are all there is.
  *
  * Lives in this phone's own state (shared_prefs, never in a backup), as hashes: no notification text.
  * No Android in here, so tests reach it.
@@ -70,9 +74,6 @@ class CatchUp(
         val tooOld: List<NotiEvent> = emptyList(),
     )
 
-    /** When a rule last fired, by both clocks: [time] the wall clock, [elapsed] the clock since boot number [boot]. */
-    private data class Firing(val time: Long, val elapsed: Long, val boot: Int)
-
     /** Between [connected] and [caughtUp]: what came during the outage is not handled yet, so the stamp holds. */
     private var catchingUp = false
 
@@ -98,22 +99,24 @@ class CatchUp(
     }
     private var judgedRules: List<Rule> = emptyList()
 
-    /** Rule id -> when it last fired, kept as [time, elapsed, boot]. Read on first use. */
-    private val cooldowns: MutableMap<String, Firing> by lazy {
-        val out = LinkedHashMap<String, Firing>()
+    /** Rule id -> when it last fired, by both clocks. Read on first use. */
+    private val cooldowns: MutableMap<String, Moment> by lazy {
+        val out = LinkedHashMap<String, Moment>()
         runCatching {
             val o = JSONObject(state.getString(KEY_COOLDOWNS) ?: "{}")
             o.keys().forEach { id ->
                 // a plain number is from a build between 0.4.1 and this form, none of them released
                 val a = o.optJSONArray(id) ?: return@forEach
-                out[id] = Firing(a.getLong(0), a.getLong(1), a.getInt(2))
+                out[id] = Moment.fromJson(a)
             }
         }
         out
     }
 
-    /** The last time the listener was surely connected; null before this was ever kept. */
-    val liveUntil: Long? @Synchronized get() = stamps.get(KEY_LIVE)
+    private fun now() = Moment(clock(), monotonic(), bootCount())
+
+    /** The last time the listener was surely connected, on the wall clock as it reads now ([since]); null before this was ever kept. */
+    val liveUntil: Long? @Synchronized get() = since(now())
 
     /**
      * The listener is connected now, and has been handed everything posted until now. [flush]:
@@ -121,17 +124,53 @@ class CatchUp(
      */
     @Synchronized
     fun markLive(flush: Boolean = false) {
-        if (!catchingUp) stamps.set(KEY_LIVE, clock(), flush)
+        if (catchingUp) return
+        val now = now()
+        stamps.set(mapOf(KEY_LIVE to now.time, KEY_LIVE_ELAPSED to now.elapsed, KEY_LIVE_BOOT to now.boot.toLong()), flush)
     }
 
     /**
-     * The listener connected: the stamp from before, held until [caughtUp]. The first thing in
-     * onListenerConnected - from there on the doctor sees the listener live and would move it.
+     * The listener connected: the stamp from before ([since]), held until [caughtUp]. The first thing
+     * in onListenerConnected - from there on the doctor sees the listener live and would move it.
      */
     @Synchronized
     fun connected(): Long? {
         catchingUp = true
-        return stamps.get(KEY_LIVE)
+        return since(now())
+    }
+
+    /**
+     * The stamp on the wall clock as it reads at [now], to compare post times with; null: none kept.
+     *
+     * Within the boot it was taken in, the clock since boot says how long ago that was, whatever the
+     * wall clock was set to since ([Moment.ageAt]). Where that puts it more than [CLOCK_SLACK_MS]
+     * before what the wall clock read at the time, the clock was set back since, and that counts:
+     * what came after the change is caught up, and no longer looks older than the stamp until the
+     * clock has passed it. Otherwise the wall clock's reading counts, exact as before: a small
+     * correction of the clock is no setting back, and with the clock set forward what came before
+     * the change still looks newer.
+     *
+     * After a reboot the stamp was before this boot, so at most the boot: with the clock set back
+     * across it, what came since the boot is caught up all the same.
+     *
+     * A post time does not say which reading of the clock it was taken by. Set back by a span during
+     * an outage, what was posted in that span before the stamp looks newer than it; [plan] takes it as
+     * known where it is ahead of the clock, so not all of it if the span was shorter than the outage.
+     * [Dedupe] and [handled] keep that from ringing twice, as they do for the minute a killed process
+     * did not write. Not one a cooldown held back after a process death: it is judged by its post time
+     * again, which the clock set back makes look later.
+     *
+     * A stamp by the wall clock alone is from a build before this form, none released. It counts as it
+     * did there, if it is not ahead of the clock: there, the clock was set back since, and it says
+     * nothing. It is read once at most: the reconnect after it writes one in this form.
+     */
+    private fun since(now: Moment): Long? {
+        val time = stamps.get(KEY_LIVE) ?: return null
+        val elapsed = stamps.get(KEY_LIVE_ELAPSED)
+        val boot = stamps.get(KEY_LIVE_BOOT)
+        if (elapsed == null || boot == null) return time.takeIf { it - now.time <= CLOCK_SLACK_MS }
+        val byElapsed = now.time - Moment(time, elapsed, boot.toInt()).ageAt(now)
+        return if (time - byElapsed > CLOCK_SLACK_MS) byElapsed else time
     }
 
     /** What showed at the reconnect is handled: from here on the listener is handed what comes. */
@@ -160,10 +199,10 @@ class CatchUp(
     fun fired(ruleId: String, e: NotiEvent) {
         // only ever forward: one caught up late does not take back a later firing
         val last = lastFired(ruleId)
-        if (last == null || e.elapsed >= last) cooldowns[ruleId] = Firing(e.time, e.elapsed, bootCount())
+        if (last == null || e.elapsed >= last) cooldowns[ruleId] = Moment(e.time, e.elapsed, bootCount())
         while (cooldowns.size > MAX_RULES) cooldowns.remove(cooldowns.keys.minByOrNull { lastFired(it)!! }!!)
         val kept = JSONObject()
-        cooldowns.forEach { (id, f) -> kept.put(id, JSONArray().put(f.time).put(f.elapsed).put(f.boot)) }
+        cooldowns.forEach { (id, f) -> kept.put(id, f.toJson()) }
         state.putString(KEY_COOLDOWNS, kept.toString())
         remember(e)
     }
@@ -224,17 +263,14 @@ class CatchUp(
      * When [ruleId] last fired, on the clock of [NotiEvent.elapsed]; null if it never did.
      *
      * Within the boot it fired in, that is what was kept, whatever the wall clock was set to since.
-     * After a reboot only the wall clock tells how long ago it was. It was before this boot though,
-     * so at least as long as the phone is up: the answer is never above 0, and even with the clock
-     * set back a cooldown is over one cooldown after the boot.
+     * After a reboot it lies as far back as [Moment.ageAt] says: never after 0, so even with the
+     * clock set back a cooldown is over one cooldown after the boot.
      */
     @Synchronized
     fun lastFired(ruleId: String): Long? {
         val f = cooldowns[ruleId] ?: return null
-        val up = monotonic()
-        // without a boot count, a kept time ahead of the clock since boot still tells a reboot
-        if (f.boot == bootCount() && f.elapsed <= up) return f.elapsed
-        return up - maxOf(clock() - f.time, up)
+        val now = now()
+        return now.elapsed - f.ageAt(now)
     }
 
     /** Dismissed or cancelled, seen live: the next post under this key may fire again. */
@@ -257,7 +293,12 @@ class CatchUp(
         const val MAX_HANDLED = 50
         const val MAX_RULES = 100
         const val MAX_JUDGED = 100
+        /** The stamp's [Moment], in three values: the wall clock (the one key before task #1434) ... */
         const val KEY_LIVE = "listenerLiveUntil"
+        /** ... the clock since boot ... */
+        const val KEY_LIVE_ELAPSED = "listenerLiveElapsed"
+        /** ... and the boot count. */
+        const val KEY_LIVE_BOOT = "listenerLiveBoot"
         const val KEY_HANDLED = "handledRecently"
         const val KEY_COOLDOWNS = "rulesFiredAt"
 

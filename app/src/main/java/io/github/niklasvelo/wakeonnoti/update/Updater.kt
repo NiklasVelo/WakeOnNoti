@@ -11,6 +11,7 @@ import androidx.core.content.IntentCompat
 import io.github.niklasvelo.wakeonnoti.BuildConfig
 import io.github.niklasvelo.wakeonnoti.actions.Http
 import io.github.niklasvelo.wakeonnoti.data.EventLog
+import io.github.niklasvelo.wakeonnoti.data.Moment
 import io.github.niklasvelo.wakeonnoti.data.Store
 import io.github.niklasvelo.wakeonnoti.system.Health
 import io.github.niklasvelo.wakeonnoti.system.Notifications
@@ -52,9 +53,12 @@ object Updater {
     }
 
     private const val TAG = "Updater"
-    private const val KEY_CHECKED = "updateCheckedAt"
+    /** The last check that got an answer, as a [Moment] (AutoAI task #1434). */
+    private const val KEY_CHECKED = "updateChecked"
+    /** The same by the wall clock alone, as 0.4.1 and older kept it: read until the next check writes [KEY_CHECKED]. */
+    private const val KEY_CHECKED_BEFORE = "updateCheckedAt"
     private const val KEY_NOTIFIED = "updateNotified"
-    private const val BACKGROUND_EVERY_MS = 6 * 3600_000L
+    internal const val BACKGROUND_EVERY_MS = 6 * 3600_000L
 
     private val worker = Executors.newSingleThreadScheduledExecutor()
     private val mutableState = MutableStateFlow<State>(State.Idle)
@@ -133,7 +137,7 @@ object Updater {
             if (!quiet) mutableState.value = State.Checking
             mutableState.value = try {
                 val r = fetch(fresh = !quiet)
-                Store.prefs.edit().putLong(KEY_CHECKED, System.currentTimeMillis()).apply()
+                checked(Store.now())
                 if (isNewer(r.version)) State.Available(r) else if (quiet) State.Idle else State.UpToDate
             } catch (e: Exception) {
                 if (quiet) State.Idle else State.Failed("Could not check for updates: ${e.message ?: e}", null)
@@ -141,13 +145,15 @@ object Updater {
         }
     }
 
-    /** From the watchdog job, at most every 6 h; notifies once per new version. Blocking. */
+    /** From the watchdog job, at most every 6 h ([backgroundDue]); notifies once per new version. Blocking. */
     fun backgroundCheck(c: Context) {
         if (BuildConfig.DEBUG) return
-        val now = System.currentTimeMillis()
-        if (now - Store.prefs.getLong(KEY_CHECKED, 0) < BACKGROUND_EVERY_MS) return
+        val now = Store.now()
+        val p = Store.prefs
+        val before = if (p.contains(KEY_CHECKED_BEFORE)) runCatching { p.getLong(KEY_CHECKED_BEFORE, 0) }.getOrNull() else null
+        if (!backgroundDue(lastChecked(p.getString(KEY_CHECKED, null), before), now)) return
         val r = runCatching { fetch(fresh = false) }.getOrNull() ?: return
-        Store.prefs.edit().putLong(KEY_CHECKED, now).apply()
+        checked(now)
         if (!isNewer(r.version)) return
         val s = mutableState.value
         if (s is State.Idle || s is State.UpToDate) mutableState.value = State.Available(r)
@@ -156,6 +162,27 @@ object Updater {
             Store.prefs.edit().putString(KEY_NOTIFIED, r.version).apply()
         }
     }
+
+    /** A check got an answer [at]: the next background one is 6 hours later. The old form goes. */
+    private fun checked(at: Moment) =
+        Store.prefs.edit().putString(KEY_CHECKED, at.toJson().toString()).remove(KEY_CHECKED_BEFORE).apply()
+
+    /**
+     * The last check that got an answer: what [checked] kept ([kept]), else what 0.4.1 and older kept
+     * by the wall clock alone ([before]), which counts as one before this boot ([Moment.byWallClock]).
+     * Null: none, or nothing readable.
+     */
+    internal fun lastChecked(kept: String?, before: Long?): Moment? =
+        Moment.parse(kept) ?: before?.takeIf { it > 0 }?.let(Moment::byWallClock)
+
+    /**
+     * Whether the background check is due at [now]: 6 hours after the [last] one, as long as a
+     * rule's cooldown ([Moment.ageAt]). By the wall clock alone, a clock set back a day held it for a
+     * day and 6 hours (AutoAI task #1434); now within a boot the clock since boot counts, and after a
+     * reboot (or from what an older version kept) it is due 6 hours after the boot at the latest.
+     */
+    internal fun backgroundDue(last: Moment?, now: Moment): Boolean =
+        last == null || last.ageAt(now) >= BACKGROUND_EVERY_MS
 
     fun install(c: Context) {
         val known = when (val s = mutableState.value) {

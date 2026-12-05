@@ -125,6 +125,24 @@ class StampsTest {
     }
 
     @Test
+    fun `values set together are stored together, never one without the others (task #1434)`() {
+        val up = 5_000_000L
+        stamps.set(mapOf("live" to t0, "up" to up, "boot" to 7L))
+        assertEquals(1, state.writes)
+        stamps.set(mapOf("live" to t0 + 30 * sec, "up" to up + 30 * sec, "boot" to 7L))
+        assertEquals(1, state.writes)
+        assertEquals(mapOf("live" to t0, "up" to up, "boot" to 7L), state.longs)
+        // the wall clock set back a day: due, and all of them go
+        stamps.set(mapOf("live" to t0 + 40 * sec - 86_400 * sec, "up" to up + 40 * sec, "boot" to 7L))
+        assertEquals(mapOf("live" to t0 + 40 * sec - 86_400 * sec, "up" to up + 40 * sec, "boot" to 7L), state.longs)
+        // a reboot: the clock since boot starts again, also due
+        val restarted = Stamps(state)
+        restarted.set(mapOf("live" to t0 + 50 * sec - 86_400 * sec, "up" to 20 * sec, "boot" to 8L))
+        assertEquals(mapOf("live" to t0 + 50 * sec - 86_400 * sec, "up" to 20 * sec, "boot" to 8L), state.longs)
+        assertEquals(3, state.writes)
+    }
+
+    @Test
     fun `a restarted process does not write within the minute of the last write`() {
         stamps.set("live", t0)
         val restarted = Stamps(state)

@@ -58,8 +58,6 @@ object ListenerDoctor {
     const val GRACE_MS = 15_000L
     private const val SETTLE_POLL_MS = 500L
     private const val STEP_WAIT_MS = 10_000L
-    /** Automatic repairs after 1, 2, 3, 4+ failures (manual ones and app opens always run). */
-    private val BACKOFF_MIN = longArrayOf(2, 5, 15, 30)
     private const val KEY_HAD_ACCESS = "listenerHadAccess"
     private const val KEY_ACCESS_LOSS_REPORTED = "accessLossReported"
 
@@ -68,8 +66,8 @@ object ListenerDoctor {
     val status: StateFlow<Status> = mutableStatus
 
     private lateinit var app: Context
-    private var failedRepairs = 0
-    private var nextAutoRepairAt = 0L
+    /** Between automatic repairs (manual ones and app opens always run). */
+    private val backoff = RepairBackoff(Store::now)
     private val notice = OutageNotice(PrefsMemory, ::postOutage, ::cancelOutage)
 
     private val tick = object : Runnable {
@@ -151,8 +149,7 @@ object ListenerDoctor {
             State.CONNECTED -> {
                 // checked for real: the time a reconnect catches up from (RuleEngine.onConnected)
                 RuleEngine.markLive()
-                failedRepairs = 0
-                nextAutoRepairAt = 0
+                backoff.connected()
                 notice.connected()
             }
             // posted once per loss, and only if it ever worked: a fresh install simply has no access yet
@@ -169,7 +166,7 @@ object ListenerDoctor {
             if (manual && found == State.CONNECTED) stamp("checked: connected, nothing to repair")
             return
         }
-        if (manual || userPresent || System.currentTimeMillis() >= nextAutoRepairAt) repair(manual)
+        if (manual || userPresent || backoff.due()) repair(manual)
     }
 
     private fun repair(manual: Boolean) {
@@ -191,9 +188,7 @@ object ListenerDoctor {
                 return
             }
         }
-        failedRepairs++
-        nextAutoRepairAt = System.currentTimeMillis() +
-            BACKOFF_MIN[minOf(failedRepairs, BACKOFF_MIN.size) - 1] * 60_000L
+        backoff.failed()
         stamp("rebind + package nudge: still disconnected")
         EventLog.error(
             "Notification listener still disconnected after ${if (manual) "Repair" else "an automatic repair"}",
@@ -204,9 +199,10 @@ object ListenerDoctor {
         if (mutableStatus.value.state == State.DISCONNECTED) notice.stillGone()
     }
 
+    /** Up to [STEP_WAIT_MS], by the clock since boot: by the wall clock, one set back meanwhile held the doctor's thread here. */
     private fun awaitLive(): Boolean {
-        val end = System.currentTimeMillis() + STEP_WAIT_MS
-        while (System.currentTimeMillis() < end) {
+        val end = SystemClock.elapsedRealtime() + STEP_WAIT_MS
+        while (SystemClock.elapsedRealtime() < end) {
             if (NotiListener.isLive()) return true
             Thread.sleep(500)
         }
