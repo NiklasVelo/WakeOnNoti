@@ -13,13 +13,23 @@
     2. Builds the signed release APK (key from %APPDATA%\Secrets\WakeOnNoti\.env)
        and checks again that branch, tree and origin/main are still as tested.
     3. Commits it as release/WakeOnNoti.apk - the always-current download link -
-       pushes, and creates the GitHub release vX.Y.Z with the APK attached.
+       with CHANGELOG.md, where what stood under "Unreleased" now stands under
+       the version, pushes, and creates the GitHub release vX.Y.Z with the APK
+       attached.
     4. Only then writes release/version.json and pushes it. That manifest is
        what installed apps poll (Updater.kt), so it goes live last: no app can
        ever be offered a version whose APK is not downloadable yet.
 
     Refuses to run without the release key: a debug-signed APK cannot update
     existing installs, and users would have to uninstall - losing their rules.
+
+    Every release needs a note, shown on GitHub and in the app's update panel:
+    -Notes, or else the "## Unreleased" section of CHANGELOG.md (or a "## x.y.z"
+    section written for this version already). Without one the script stops
+    before the tests, and nothing is built or uploaded.
+
+.PARAMETER Notes
+    The release note, plain text. Left out: taken from CHANGELOG.md.
 
 .PARAMETER DryRun
     Runs the checks and stops: VERSION stays, no release APK, nothing published.
@@ -33,6 +43,10 @@
 
 .EXAMPLE
     powershell -File scripts\publish.ps1 -Bump patch -Notes "Fixes the cooldown field"
+
+.EXAMPLE
+    powershell -File scripts\publish.ps1 -Bump minor
+    # the note is what CHANGELOG.md has under "Unreleased"
 
 .EXAMPLE
     powershell -File scripts\publish.ps1 -Bump patch -DryRun
@@ -75,6 +89,13 @@ function Assert-ReleaseState([string[]]$allowed = @()) {
     }
 }
 
+# The text under the "## $name ..." heading of CHANGELOG.md ($text with LF line ends),
+# up to the next "## ". Nothing ($null) if there is no such heading.
+function Get-ChangelogSection([string]$text, [string]$name) {
+    $m = [regex]::Match($text, "(?ms)^## $([regex]::Escape($name))(?![\w.-])[^\n]*(.*?)(?=^## |\z)")
+    if ($m.Success) { $m.Groups[1].Value.Trim() }
+}
+
 function Write-SkipWarning {
     Write-Host ("!" * 78) -ForegroundColor Red
     Write-Warning "-SkipTestsAndLint: unit tests and lint did NOT run. This build is UNTESTED."
@@ -114,6 +135,31 @@ if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "version '$v' is not x.y.z" }
 & git rev-parse -q --verify "refs/tags/v$v" *> $null
 if ($LASTEXITCODE -eq 0) { throw "v$v is already released - bump the version" }
 Write-Host "== WakeOnNoti $v" -ForegroundColor Cyan
+
+# --- release note: -Notes, else CHANGELOG.md. Before the tests, which take minutes.
+$changelogFile = Join-Path $repo "CHANGELOG.md"
+$changelog = [IO.File]::ReadAllText($changelogFile)  # UTF-8; Get-Content would read it as ANSI
+$eol = if ($changelog.Contains("`r`n")) { "`r`n" } else { "`n" }
+$changelog = $changelog.Replace("`r`n", "`n")
+$unreleased = Get-ChangelogSection $changelog "Unreleased"
+$section = Get-ChangelogSection $changelog $v
+if ($section -and $unreleased) {
+    throw "CHANGELOG.md has a section for $v and entries under 'Unreleased', nothing was built or published. Put them into one."
+}
+if ([string]::IsNullOrWhiteSpace($Notes)) {
+    $Notes = if ($section) { $section } else { $unreleased }
+    # the app shows the note as plain text: a wrapped bullet becomes one line again
+    $Notes = $Notes -replace '\n[ \t]+(?![ \t]|[-*] )', ' '
+}
+$Notes = $Notes.Replace("`r`n", "`n").Trim()
+if (-not $Notes) {
+    throw "No release note for $v, nothing was built or published. Pass -Notes `"what changed`", or write it into CHANGELOG.md under '## Unreleased' (commit and push first)."
+}
+if ($null -eq $section -and $null -eq $unreleased) {
+    throw "CHANGELOG.md has no '## Unreleased' heading, nothing was built or published. Add it above the newest version."
+}
+Write-Host "== release note" -ForegroundColor Cyan
+Write-Host $Notes
 
 # --- unit tests + lint
 if ($SkipTestsAndLint) {
@@ -175,13 +221,24 @@ if ($NoPush) {
 }
 
 # --- 1: the APK, then the GitHub release that hosts it
-Run git @("add", "VERSION", "release/WakeOnNoti.apk")
+# What stood under "Unreleased" is this version's from now on, so that the next release
+# cannot take it for its own note. Nothing there: the -Notes go in instead.
+if ($null -eq $section) {
+    $head = "## Unreleased`n`n## $v - $((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd'))"
+    if (-not $unreleased) { $head += "`n`n$Notes" }
+    # a script block as the replacement: "$1" and the like in a note stay as they are
+    $changelog = ([regex]'(?m)^## Unreleased(?![\w.-])[^\n]*').Replace($changelog, { $head }, 1)
+    [IO.File]::WriteAllText($changelogFile, $changelog.Replace("`n", $eol), $utf8)
+}
+Run git @("add", "VERSION", "release/WakeOnNoti.apk", "CHANGELOG.md")
 Run git @("commit", "-q", "-m", "Release $v")
 $commit = (& git rev-parse HEAD).Trim()
 Run git @("push", "-q")
-if (-not $Notes) { $Notes = "WakeOnNoti $v" }
 $body = "$Notes`n`nInstall: download **WakeOnNoti-$v.apk** below. Already installed? The app offers this update itself - your rules and settings are kept."
-Run gh @("release", "create", "v$v", $asset, "--title", "WakeOnNoti $v", "--notes", $body, "--target", "main")
+# from a file: Windows PowerShell breaks an argument that has double quotes in it
+$bodyFile = Join-Path $repo "app\build\outputs\apk\release\release-notes.md"
+[IO.File]::WriteAllText($bodyFile, $body, $utf8)
+Run gh @("release", "create", "v$v", $asset, "--title", "WakeOnNoti $v", "--notes-file", $bodyFile, "--target", "main")
 
 # --- 2: the manifest goes live last
 # Download URLs, tried in order by the app. raw.githubusercontent.com comes first and is

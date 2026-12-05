@@ -28,6 +28,10 @@ clone does not have the newest ones by itself) and stops unless: branch `main`, 
 `-NoPush` after the build. `-SkipTestsAndLint` is for emergencies only; the git checks cannot
 be skipped.
 
+**Every release needs a note** (plain text, shown on GitHub and in the app's update panel): `-Notes`,
+or else `CHANGELOG.md`'s *Unreleased* section, or `publish.ps1` stops. Keep `CHANGELOG.md` up to date: a
+change a user notices gets a line under *Unreleased*, and the release commit files it under the version.
+
 Then it bumps `VERSION`, builds + verifies the signed APK, commits
 `release/WakeOnNoti.apk`, creates GitHub release `vX.Y.Z`, then writes and pushes
 `release/version.json` LAST - that file is the update channel installed apps poll
