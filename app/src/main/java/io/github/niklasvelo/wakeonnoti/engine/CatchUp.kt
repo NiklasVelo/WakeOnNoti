@@ -152,6 +152,17 @@ class CatchUp(private val state: State, private val clock: () -> Long = System::
         const val KEY_HANDLED = "handledRecently"
         const val KEY_COOLDOWNS = "rulesFiredAt"
 
+        /** What a reconnect did with what came during the outage, for the log. */
+        fun outcome(replayed: Int, tooOld: Int): String {
+            fun went(n: Int) = if (n == 1) "went through the rules as if it had just come" else "went through the rules as if they had just come"
+            fun old(n: Int) = (if (n == 1) "was" else "were") + " older than 30 minutes and fired nothing"
+            return when {
+                tooOld == 0 -> (if (replayed == 1) "It " else "They ") + went(replayed) + "."
+                replayed == 0 -> (if (tooOld == 1) "It " else "They ") + old(tooOld) + "."
+                else -> "$replayed ${went(replayed)}; $tooOld ${old(tooOld)}."
+            }
+        }
+
         /** Whole minutes between [e]'s post and [now], for the log. */
         fun minutesOld(e: NotiEvent, now: Long) = ((now - e.time) / 60_000L).coerceAtLeast(0)
 

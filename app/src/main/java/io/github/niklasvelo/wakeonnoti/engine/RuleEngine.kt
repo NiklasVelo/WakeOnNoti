@@ -51,13 +51,7 @@ object RuleEngine {
             val came = plan.replay.size + plan.tooOld.size
             EventLog.info(
                 "$came notification${if (came == 1) "" else "s"} came while the listener was disconnected",
-                "Last surely connected at ${time(context, since)}. " +
-                    when {
-                        plan.tooOld.isEmpty() -> "They went through the rules as if they had just come."
-                        plan.replay.isEmpty() -> "They were older than 30 minutes and fired nothing."
-                        else -> "${plan.replay.size} went through the rules as if they had just come; " +
-                            "${plan.tooOld.size} were older than 30 minutes and fired nothing."
-                    },
+                "Last surely connected at ${time(context, since)}. " + CatchUp.outcome(plan.replay.size, plan.tooOld.size),
             )
             plan.tooOld.forEach { missed(context, it) }
             plan.replay.forEach { onNotification(context, it, caughtUp = true) }
@@ -130,9 +124,11 @@ object RuleEngine {
         )
     }
 
-    private fun lateNote(context: Context, e: NotiEvent) =
-        "Came at ${time(context, e.time)} while the listener was disconnected; caught up " +
-            "${CatchUp.minutesOld(e, System.currentTimeMillis())} min later."
+    private fun lateNote(context: Context, e: NotiEvent): String {
+        val min = CatchUp.minutesOld(e, System.currentTimeMillis())
+        return "Came at ${time(context, e.time)} while the listener was disconnected; caught up " +
+            if (min == 0L) "within a minute." else "$min min later."
+    }
 
     /** As the log screen shows its entries: the time, and the date unless it is today. */
     private fun time(context: Context, at: Long): String = DateUtils.formatDateTime(

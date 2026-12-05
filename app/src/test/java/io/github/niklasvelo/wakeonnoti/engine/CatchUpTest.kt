@@ -169,6 +169,18 @@ class CatchUpTest {
         assertTrue(p.rang.isEmpty())
     }
 
+    @Test
+    fun `the log says what the reconnect did, in the right number`() {
+        assertEquals("It went through the rules as if it had just come.", CatchUp.outcome(1, 0))
+        assertEquals("They went through the rules as if they had just come.", CatchUp.outcome(2, 0))
+        assertEquals("It was older than 30 minutes and fired nothing.", CatchUp.outcome(0, 1))
+        assertEquals("They were older than 30 minutes and fired nothing.", CatchUp.outcome(0, 3))
+        assertEquals(
+            "1 went through the rules as if it had just come; 2 were older than 30 minutes and fired nothing.",
+            CatchUp.outcome(1, 2),
+        )
+    }
+
     // --------------------------------------------------------- nothing twice --
 
     @Test
