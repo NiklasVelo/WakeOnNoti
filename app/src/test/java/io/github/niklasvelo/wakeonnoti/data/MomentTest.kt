@@ -56,4 +56,62 @@ class MomentTest {
             assertNull(other, Moment.parse(other))
         }
     }
+
+    @Test
+    fun `put on today's clocks, within its boot only the wall reading moves`() {
+        // the clock set back a day since
+        val now = Moment(t0 - day + 10 * sec, 5 * hour + 10 * sec, 7)
+        val moved = then.rebased(now)
+
+        assertEquals(Moment(t0 - day, 5 * hour, 7), moved)
+        assertEquals(10 * sec, moved.ageAt(now))
+        // so after a reboot 2 h later (by the clock as it is now), the day set back no longer counts
+        val rebooted = Moment(t0 - day + 2 * hour, 20 * 60 * sec, 8)
+        assertEquals(2 * hour, moved.ageAt(rebooted))
+        assertEquals(20 * 60 * sec, then.ageAt(rebooted))
+    }
+
+    @Test
+    fun `put on today's clocks, one from an earlier boot moves into this one`() {
+        // off for an hour, up for 20 minutes
+        val now = Moment(t0 + hour + 20 * 60 * sec, 20 * 60 * sec, 8)
+        val moved = then.rebased(now)
+
+        assertEquals(Moment(t0, -hour, 8), moved)
+        assertEquals(then.ageAt(now), moved.ageAt(now))
+        // a clock set forward a day in this boot no longer adds a day
+        val forward = Moment(t0 + day + hour + 30 * 60 * sec, 30 * 60 * sec, 8)
+        assertEquals(hour + 30 * 60 * sec, moved.ageAt(forward))
+        assertEquals(day + hour + 30 * 60 * sec, then.ageAt(forward))
+    }
+
+    @Test
+    fun `without a boot count only the wall reading moves, so a later reboot still shows`() {
+        // rebooted, up for less than back then, the clock set back a day
+        val now = Moment(t0 - day, 20 * 60 * sec, -1)
+        val moved = then.copy(boot = -1).rebased(now)
+
+        assertEquals(Moment(t0 - day - 20 * 60 * sec, 5 * hour, -1), moved)
+        assertEquals(20 * 60 * sec, moved.ageAt(now))
+        // one by the wall clock alone stays before every boot
+        val old = Moment.byWallClock(t0)
+        assertEquals(old, old.rebased(Moment(t0 + hour, 20 * 60 * sec, -1)))
+    }
+
+    @Test
+    fun `kept by the wall clock alone, read as long ago as it says`() {
+        val now = Moment(t0, 5 * hour, 7)
+
+        assertEquals(Moment(t0 - 3 * 60 * sec, 5 * hour - 3 * 60 * sec, 7), Moment.fromWallClock(t0 - 3 * 60 * sec, now))
+        // ahead of the clock (it was set back since): now
+        assertEquals(now, Moment.fromWallClock(t0 + day, now))
+        // before this boot: below 0 on the clock since boot
+        val before = Moment.fromWallClock(t0 - 7 * hour, now)
+        assertEquals(Moment(t0 - 7 * hour, -2 * hour, 7), before)
+        assertEquals(7 * hour, before.ageAt(now))
+        // without a boot count the same within this boot, and before it one by the wall clock alone
+        val noCount = now.copy(boot = -1)
+        assertEquals(Moment(t0 - 3 * 60 * sec, 5 * hour - 3 * 60 * sec, -1), Moment.fromWallClock(t0 - 3 * 60 * sec, noCount))
+        assertEquals(Moment.byWallClock(t0 - 7 * hour), Moment.fromWallClock(t0 - 7 * hour, noCount))
+    }
 }

@@ -10,9 +10,16 @@ import java.net.URL
 object Http {
     /**
      * [retryAfter]: the Retry-After header, if the server sent one. [location]: the Location header,
-     * as an absolute URL where it can be read as one (a server may send it relative).
+     * as an absolute URL where it can be read as one (a server may send it relative). [date]: the
+     * Date header, as sent.
      */
-    class Response(val code: Int, val body: String, val retryAfter: String? = null, val location: String? = null)
+    class Response(
+        val code: Int,
+        val body: String,
+        val retryAfter: String? = null,
+        val location: String? = null,
+        val date: String? = null,
+    )
 
     private const val TIMEOUT_MS = 15_000
     private val userAgent = "WakeOnNoti/${BuildConfig.VERSION_NAME}"
@@ -41,7 +48,7 @@ object Http {
             val text = (if (code >= 400) c.errorStream else c.inputStream)
                 ?.bufferedReader()?.use { it.readText() }.orEmpty()
             val location = c.getHeaderField("Location")?.let { to -> runCatching { URL(c.url, to).toString() }.getOrDefault(to) }
-            return Response(code, text, c.getHeaderField("Retry-After"), location)
+            return Response(code, text, c.getHeaderField("Retry-After"), location, c.getHeaderField("Date"))
         } finally {
             c.disconnect()
         }

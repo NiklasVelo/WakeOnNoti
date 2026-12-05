@@ -3,7 +3,9 @@ package io.github.niklasvelo.wakeonnoti.actions
 import io.github.niklasvelo.wakeonnoti.data.Credentials
 import io.github.niklasvelo.wakeonnoti.data.EventLog
 import io.github.niklasvelo.wakeonnoti.data.LogKind
+import io.github.niklasvelo.wakeonnoti.data.Moment
 import io.github.niklasvelo.wakeonnoti.data.RuleAction
+import io.github.niklasvelo.wakeonnoti.data.Store
 import io.github.niklasvelo.wakeonnoti.engine.NotiEvent
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -27,14 +29,14 @@ object Webhook {
      */
     fun send(a: RuleAction.Webhook, rule: String, e: NotiEvent) {
         if (refuseMissing(a, "Webhook for \"$rule\"")) return
-        WebhookQueue.add(prepare(a, rule, e, System.currentTimeMillis()))
+        WebhookQueue.add(prepare(a, rule, e, Store.now()))
     }
 
     /** The editor's "Send test": one attempt, now, and [onResult] gets its result. Never retried. */
     fun test(a: RuleAction.Webhook, rule: String, e: NotiEvent, onResult: (String) -> Unit) {
         if (refuseMissing(a, "Test webhook for \"$rule\"", onResult)) return
         tester.execute {
-            val call = prepare(a, rule, e, System.currentTimeMillis())
+            val call = prepare(a, rule, e, Store.now())
             val attempt = WebhookQueue.attempt(call)
             val ok = attempt.verdict == Delivery.Verdict.DELIVERED
             val text = listOfNotNull(call.server, Delivery.redirectNote(call, attempt)).joinToString("\n")
@@ -57,8 +59,8 @@ object Webhook {
         return true
     }
 
-    /** The call as it goes out, and as the queue keeps it: placeholders filled, Content-Type set. */
-    internal fun prepare(a: RuleAction.Webhook, rule: String, e: NotiEvent, now: Long): PendingCall {
+    /** The call as it goes out, and as the queue keeps it: placeholders filled, Content-Type set, queued [now]. */
+    internal fun prepare(a: RuleAction.Webhook, rule: String, e: NotiEvent, now: Moment): PendingCall {
         val vars = mapOf(
             "rule" to rule, "app" to e.appName, "package" to e.pkg, "title" to e.title, "text" to e.text,
             "time" to SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).format(Date(e.time)),

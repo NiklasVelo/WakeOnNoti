@@ -79,8 +79,8 @@ the policy current at the time, these are from memory:
   in config.json and exports; no Android, unit-tested),
   `EventLog.kt` (filesDir/log.json, newest first, 200 entries), `Stamps.kt` (the times every
   notification moves, written at most once a minute; no Android, unit-tested), `Moment.kt` (a moment by
-  the wall clock, the clock since boot and the boot number, and how long ago it was; no Android,
-  unit-tested).
+  the wall clock, the clock since boot and the boot number, how long ago it was, and the same moment on
+  today's clocks; no Android, unit-tested).
 - `engine/` - `NotiEvent` (flattens a notification to title/text, plus its people and call signals;
   `ringing` decides whether a call is the caller calling, `callDetails()` is the call's log text),
   `Matcher` (`whyNot` says why a rule does not fit, for the log),
@@ -109,7 +109,7 @@ the policy current at the time, these are from memory:
   no Android, unit-tested), `AlarmActivity` (full-screen over lock screen).
 - `actions/` - `Http`, `Webhook` (fills a rule's webhook into a `PendingCall`), `StrictJson` (whether a
   body template is JSON; no Android, unit-tested. Not org.json: it reads unquoted words and ignores
-  what follows the first value), `Outbox` (the queue's rules: `PendingCall`, `Attempt`, `Delivery`
+  what follows the first value), `Outbox` (the queue's rules: `PendingCall`, `Wait`, `Attempt`, `Delivery`
   with backoff, verdict per status, Retry-After, limits, log texts; no Android, unit-tested),
   `WebhookQueue` (the file, the sending thread, the timer, `WebhookJob`, the network callback).
 - `update/Updater.kt` - check, download, PackageInstaller session, what Android answers. `ApkDownload` (the release's
@@ -386,10 +386,10 @@ Offline: `svc wifi disable` and `svc data disable`.
   (`ExemptServicesLiveData`), and Settings then greys the switch out (One UI hides it). The old
   check stayed red on the owner's A17 with nothing to switch (2026-11-03). Verified on the
   emulator: access on -> switch disabled+off; access off -> switch enabled+on.
-- **Durations go by the clock since boot, not the wall clock (AutoAI tasks #1431, #1434).** A clock set
-  back held cooldowns and `Dedupe`'s 30 s until it had caught up, and so it did the catch-up stamp, the
-  doctor's repair backoff (its 10 s wait held the doctor's thread) and the updater's 6-hour background
-  check. `NotiEvent.elapsed` (SystemClock.elapsedRealtime;
+- **Durations go by the clock since boot, not the wall clock (AutoAI tasks #1431, #1434, #1437).** A clock
+  set back held cooldowns and `Dedupe`'s 30 s until it had caught up, and so it did the catch-up stamp, the
+  doctor's repair backoff (its 10 s wait held the doctor's thread), the updater's 6-hour background
+  check and the webhook queue's pauses and 24 hours. `NotiEvent.elapsed` (SystemClock.elapsedRealtime;
   `postedAt` for what a reconnect finds) is what both are measured by, `NotiEvent.time` stays the wall
   clock for what is shown, sent and compared with post times. `elapsed` differs with every post:
   whatever is keyed on a whole `NotiEvent` has to leave it out (`CatchUp.judgedAs`), and a test that
@@ -400,8 +400,9 @@ Offline: `svc wifi disable` and `svc data disable`.
     after the boot at the latest. Without a boot count (-1) a reboot shows only while the phone has been
     up for less than back then. Kept so: a rule's last firing (`CatchUp`, JSON), the catch-up stamp (three
     longs in the prefs, `listenerLiveUntil`/`listenerLiveElapsed`/`listenerLiveBoot`, which `Stamps`
-    writes together), the last update check (`updateChecked`, JSON). The doctor's `RepairBackoff` is
-    one in memory only: a new process, so every reboot, repairs at once.
+    writes together), the last update check (`updateChecked`, JSON), the webhook queue's times (its file,
+    see "Webhooks go through a queue"). The doctor's `RepairBackoff` is one in memory only: a new process,
+    so every reboot, repairs at once.
   - **Old forms:** 0.4.1's `updateCheckedAt` (wall clock) counts as from before this boot
     (`Moment.byWallClock`), so a phone up 6 hours checks once right after the update to this version; the
     next check removes it. A stamp by the wall clock alone (builds after 0.4.1 only) counts as it did,
@@ -414,8 +415,7 @@ Offline: `svc wifi disable` and `svc data disable`.
     in the span the clock was set back by, before the stamp, looks newer; `plan` takes it as known only
     if it is more than a minute ahead of the clock. Dedupe and `handled` keep the rest from ringing
     twice - not one that a cooldown held back, after a process death (judged by its post time again).
-  - Still on the wall clock: the webhook queue's backoff and its 24 hours (`WebhookQueue.now`, the
-    times kept in its file); `KeepAliveStart`'s "refused at" is for display only.
+  - Still on the wall clock: `KeepAliveStart`'s "refused at", for display only.
   - **The cooldown had hidden a second problem:** after a clock set back every notification still
     showing looked newer than the stamp, so a reconnect replayed them; with the cooldown running on, an
     old one rang (emulator). `CatchUp.plan` now takes a post time more than a minute ahead of the clock
@@ -662,6 +662,30 @@ Offline: `svc wifi disable` and `svc data disable`.
     Wi-Fi without internet) nothing is tried and no attempt counts.
   - Delivery is at least once: a timeout after the server took the call sends it again.
   - The editor's *Send test* (`Webhook.test`) does not queue: one attempt, its result in a toast.
+  - **Its times are `Moment`s (AutoAI task #1437).** Before, `created`, `nextAt` and the server pauses
+    were wall clock times: a clock set back a day held every waiting call for a day and sent it a day
+    late, one set forward a day dropped them all as too old. Now
+    `PendingCall.created` is a `Moment` and every pause a `Wait` (its start as a `Moment` and its length;
+    `Wait.left`): within a boot only the clock since boot counts. After a reboot the wall clock does,
+    but a pause is over that long after the boot at the latest, and the 24 hours 24 h after it. The
+    timer (System.nanoTime) and the job's minimum latency wait by the clock since boot anyway.
+  - **Put on today's clocks** (`Outbox.rebase`, `Moment.rebased`) at the start and at every run: the
+    wall readings move to what the clock reads now, and a time from an earlier boot moves into this one
+    (clock since boot below 0). The file is written when one moved by more than a minute or into this
+    boot. So a clock put right (or set) before a reboot does not count after it - unless it was set
+    after the last run, which nothing tells from the time the phone was off. Without a boot count (-1)
+    a time from an earlier boot keeps its own clock since boot, the only sign of a reboot then.
+  - **Retry-After as an HTTP date** counts from the answer's own `Date` header where it has one
+    (`Delivery.retryAfter`), else from the phone's clock: a phone a day behind read any date as a
+    day's pause (cut to 24 h), and the call waited until it was dropped.
+  - **Format 1** (the file's first form, builds after 0.4.1 only, never released) is read as of the
+    first start (`Moment.fromWallClock`, `Wait.fromWallClock`): a call as long ago as the wall clock
+    says (ahead of the clock: now, so its 24 hours start then; over 24 h by it: dropped, as before), a
+    pause as much as the wall clock says is left but at most 10 min (the longest backoff: a longer
+    Retry-After is cut once, the server can say it again), a call never tried at once. The start writes
+    format 2 at once, so the next one does not read the old times again. A build with format 1 reading
+    format 2 leaves every call out (it reads `created` as a number): a downgrade loses what waits.
+  - Unit-tested (`WebhookClockTest`, `OutboxTest`, `MomentTest`).
   Verified on the emulator (2026-12-05, API 35, a second AVD beside a running `umai_test`, a local
   test server): 503, 503, 429 with Retry-After 8 s, 200 came at 0, 5, 15 and 35 s, the log said
   "will retry" once and "Got through on attempt 4"; a process killed after a 503 with Retry-After

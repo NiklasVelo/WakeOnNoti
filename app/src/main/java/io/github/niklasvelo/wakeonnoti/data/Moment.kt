@@ -9,8 +9,9 @@ import org.json.JSONArray
  *
  * Whatever has to last a while is measured from one: a rule's cooldown (AutoAI task #1431), the
  * doctor's pause between repairs, the 6 hours between background update checks and the time a
- * reconnect catches up from (task #1434). By the wall clock alone, setting it back held each of them
- * until the clock had caught up again - a day set back, a day without.
+ * reconnect catches up from (task #1434), a webhook's pauses and its 24 hours in the queue (task
+ * #1437). By the wall clock alone, setting it back held each of them until the clock had caught up
+ * again - a day set back, a day without.
  *
  * No Android in here, so tests reach it.
  */
@@ -28,6 +29,18 @@ data class Moment(val time: Long, val elapsed: Long, val boot: Int) {
         return maxOf(now.time - time, now.elapsed)
     }
 
+    /**
+     * The same moment on [now]'s clocks: its wall clock reading moved to what the clock reads now, so
+     * that a clock set back or forward since no longer counts once a reboot leaves only the wall clock
+     * to tell ([ageAt]). One from an earlier boot moves into [now]'s, where its clock since boot is
+     * below 0. Without a boot count it keeps its own clock since boot: that is all that tells a reboot
+     * then, and one below 0 would never look like an earlier boot again.
+     */
+    fun rebased(now: Moment): Moment {
+        val age = ageAt(now)
+        return if (now.boot >= 0) Moment(now.time - age, now.elapsed - age, now.boot) else copy(time = now.time - age)
+    }
+
     /** How it is kept: [time, elapsed, boot]. */
     fun toJson(): JSONArray = JSONArray().put(time).put(elapsed).put(boot)
 
@@ -37,6 +50,18 @@ data class Moment(val time: Long, val elapsed: Long, val boot: Int) {
          * as one before this boot ([ageAt]): by the wall clock, and at least as long ago as the phone is up.
          */
         fun byWallClock(time: Long) = Moment(time, -1, NO_BOOT)
+
+        /**
+         * A moment an older version kept by the wall clock alone, taken to be as long before [now] as
+         * the wall clock says, and from then on by both clocks. Unlike [byWallClock] it may be in this
+         * boot: for what an update must not make older than it was. A time ahead of the clock is [now].
+         */
+        fun fromWallClock(time: Long, now: Moment): Moment {
+            val age = (now.time - time).coerceAtLeast(0)
+            // before this boot, with no boot count to say so: only a moment by the wall clock alone can
+            return if (now.boot < 0 && age > now.elapsed) byWallClock(time)
+            else Moment(now.time - age, now.elapsed - age, now.boot)
+        }
 
         /** What [toJson] wrote; anything else is an exception. */
         fun fromJson(a: JSONArray) = Moment(a.getLong(0), a.getLong(1), a.getInt(2))

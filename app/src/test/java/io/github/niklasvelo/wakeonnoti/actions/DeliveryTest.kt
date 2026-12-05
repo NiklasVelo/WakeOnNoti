@@ -4,6 +4,7 @@ import io.github.niklasvelo.wakeonnoti.actions.Delivery.Verdict.DELIVERED
 import io.github.niklasvelo.wakeonnoti.actions.Delivery.Verdict.GIVE_UP
 import io.github.niklasvelo.wakeonnoti.actions.Delivery.Verdict.RETRY
 import io.github.niklasvelo.wakeonnoti.data.LogKind
+import io.github.niklasvelo.wakeonnoti.data.Moment
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -19,6 +20,7 @@ import javax.net.ssl.SSLHandshakeException
 
 class DeliveryTest {
     private val now = 1_764_900_000_000L  // 2025-12-05, any fixed time
+    private fun at(ms: Long) = Moment(now + ms, 3_600_000 + ms, 7)
 
     @Test
     fun `the pause doubles from 5 s and stops growing at 10 min`() {
@@ -127,28 +129,28 @@ class DeliveryTest {
         val call = call()
         val box = Outbox(listOf(call))
 
-        val first = Delivery.report(box.record(call, Attempt.answer(503), now), now)!!
+        val first = Delivery.report(box.record(call, Attempt.answer(503), at(0)), at(0))!!
         assertEquals(LogKind.ERROR, first.kind)
         assertEquals("Webhook for \"Doorbell\": HTTP 503, will retry", first.title)
 
         val retried = box.calls.single()
-        assertNull(Delivery.report(box.record(retried, Attempt.answer(503), now + 5_000), now + 5_000))
+        assertNull(Delivery.report(box.record(retried, Attempt.answer(503), at(5_000)), at(5_000)))
 
-        val later = now + 12 * 60_000
+        val later = at(12 * 60_000)
         val ok = Delivery.report(box.record(box.calls.single(), Attempt.answer(200), later), later)!!
         assertEquals(LogKind.INFO, ok.kind)
         assertEquals("Webhook for \"Doorbell\": HTTP 200", ok.title)
         assertEquals("https://hooks.example\nGot through on attempt 3, 12 min after the notification.", ok.text)
 
-        val once = Delivery.report(Outbox(listOf(call)).record(call, Attempt.answer(204), now + 59_000), now + 59_000)!!
+        val once = Delivery.report(Outbox(listOf(call)).record(call, Attempt.answer(204), at(59_000)), at(59_000))!!
         assertEquals("https://hooks.example", once.text)
 
         // no attempt while there was no network, then the first one got through
-        val offline = now + 2 * 3_600_000L + 3 * 60_000
+        val offline = at(2 * 3_600_000L + 3 * 60_000)
         val waited = Delivery.report(Outbox(listOf(call)).record(call, Attempt.answer(200), offline), offline)!!
         assertEquals("https://hooks.example\nSent 2 h 3 min after the notification.", waited.text)
 
-        val gone = Delivery.report(Outbox(listOf(call)).record(call, Attempt.answer(404), now), now)!!
+        val gone = Delivery.report(Outbox(listOf(call)).record(call, Attempt.answer(404), at(0)), at(0))!!
         assertEquals(LogKind.ERROR, gone.kind)
         assertEquals("Webhook for \"Doorbell\": HTTP 404, not retried", gone.title)
     }
@@ -162,10 +164,10 @@ class DeliveryTest {
         )
         val box = Outbox(listOf(secret))
         val reports = listOfNotNull(
-            Delivery.report(box.record(secret, Attempt.answer(503), now), now),
-            Delivery.report(box.record(secret, Attempt.failed(IOException("bad ${secret.url}"), secret.url), now), now),
-            Delivery.report(Outbox(listOf(secret)).record(secret, Attempt.answer(200), now), now),
-            Delivery.report(Outbox(listOf(secret)).record(secret, Attempt.answer(403), now), now),
+            Delivery.report(box.record(secret, Attempt.answer(503), at(0)), at(0)),
+            Delivery.report(box.record(secret, Attempt.failed(IOException("bad ${secret.url}"), secret.url), at(0)), at(0)),
+            Delivery.report(Outbox(listOf(secret)).record(secret, Attempt.answer(200), at(0)), at(0)),
+            Delivery.report(Outbox(listOf(secret)).record(secret, Attempt.answer(403), at(0)), at(0)),
         ) + Delivery.report(listOf(Outbox.Dropped(secret, Outbox.Reason.EXPIRED), Outbox.Dropped(secret, Outbox.Reason.FULL)))
 
         assertEquals(6, reports.size)
@@ -213,5 +215,5 @@ class DeliveryTest {
         url: String = "https://hooks.example/a",
         headers: List<Pair<String, String>> = emptyList(),
         body: String? = "{}",
-    ) = PendingCall(id, rule, url, "POST", headers, body, created = now)
+    ) = PendingCall(id, rule, url, "POST", headers, body, created = at(0))
 }

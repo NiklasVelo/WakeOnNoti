@@ -1,5 +1,6 @@
 package io.github.niklasvelo.wakeonnoti.actions
 
+import io.github.niklasvelo.wakeonnoti.data.Moment
 import io.github.niklasvelo.wakeonnoti.data.RuleAction
 import io.github.niklasvelo.wakeonnoti.engine.NotiEvent
 import org.json.JSONObject
@@ -51,7 +52,7 @@ class WebhookRequestTest {
     )
 
     private fun prepare(hook: RuleAction.Webhook, e: NotiEvent = event, rule: String = "Doorbell") =
-        Webhook.prepare(hook, rule, e, at("2026-12-05T06:20:00Z"))
+        Webhook.prepare(hook, rule, e, Moment(at("2026-12-05T06:20:00Z"), 3_600_000, 7))
 
     private fun PendingCall.header(name: String) = headers.toMap()[name]
 

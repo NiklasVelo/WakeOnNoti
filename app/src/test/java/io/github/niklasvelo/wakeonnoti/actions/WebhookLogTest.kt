@@ -1,5 +1,6 @@
 package io.github.niklasvelo.wakeonnoti.actions
 
+import io.github.niklasvelo.wakeonnoti.data.Moment
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -14,7 +15,7 @@ class WebhookLogTest {
     private val botToken = "123456789:" + "AAHk3vLq9xZ0" + "aBcDeFgHiJkLmNoPqRsTuVw"
 
     private fun call(url: String, headers: List<Pair<String, String>> = emptyList(), body: String? = null) =
-        PendingCall(id = "1", rule = "Home", url = url, method = "POST", headers = headers, body = body, created = 0)
+        PendingCall(id = "1", rule = "Home", url = url, method = "POST", headers = headers, body = body, created = Moment(0, 0, 7))
 
     @Test
     fun `a header value Android quotes is masked`() {
@@ -40,9 +41,9 @@ class WebhookLogTest {
     @Test
     fun `the log's report of a given up call holds the server and no token`() {
         val c = call("http://u:pw-Secret1@nas.local:8080/hook?key=k9x", listOf("X-Api-Key" to "key-4711-zz"))
-        val box = Outbox().apply { add(c, 0) }
+        val box = Outbox().apply { add(c, Moment(0, 0, 7)) }
         val attempt = Attempt.failed(IllegalArgumentException("bad header X-Api-Key: key-4711-zz"), c)
-        val report = Delivery.report(box.record(c, attempt, 1), 1)!!
+        val report = Delivery.report(box.record(c, attempt, Moment(1, 1, 7)), Moment(1, 1, 7))!!
         val shown = report.title + "\n" + report.text
 
         assertTrue(shown, shown.contains("http://nas.local:8080"))

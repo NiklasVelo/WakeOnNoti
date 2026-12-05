@@ -2,6 +2,7 @@ package io.github.niklasvelo.wakeonnoti.actions
 
 import io.github.niklasvelo.wakeonnoti.data.Credentials
 import io.github.niklasvelo.wakeonnoti.data.LogKind
+import io.github.niklasvelo.wakeonnoti.data.Moment
 import io.github.niklasvelo.wakeonnoti.data.RuleAction
 import org.json.JSONArray
 import org.json.JSONObject
@@ -11,6 +12,7 @@ import java.net.ProtocolException
 import java.net.UnknownServiceException
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import kotlin.math.abs
 
 /**
  * A webhook call ready to go out: what [Webhook.prepare] made of a rule and a notification. A
@@ -28,11 +30,11 @@ internal data class PendingCall(
     /** Null for GET. */
     val body: String?,
     /** When it was queued; [Delivery.MAX_AGE_MS] counts from here. */
-    val created: Long,
+    val created: Moment,
     /** Attempts made so far. */
     val attempts: Int = 0,
-    /** Not to be sent before this. */
-    val nextAt: Long = created,
+    /** Not to be sent before this is over: the pause after the last attempt. */
+    val wait: Wait = Wait(created, 0),
     /** The last attempt's result, like "HTTP 503", for the log. */
     val last: String = "",
 ) {
@@ -55,15 +57,22 @@ internal data class PendingCall(
         .put("method", method)
         .put("headers", JSONArray().also { arr -> headers.forEach { (k, v) -> arr.put(JSONArray().put(k).put(v)) } })
         .apply { if (body != null) put("body", body) }
-        .put("created", created)
+        .put("created", created.toJson())
         .put("attempts", attempts)
-        .put("nextAt", nextAt)
+        .put("wait", wait.toJson())
         .put("last", last)
 
     companion object {
-        /** Null for anything that cannot be sent as it stands. */
-        fun fromJson(o: JSONObject): PendingCall? = runCatching {
+        /**
+         * Null for anything that cannot be sent as it stands. The queue's first form kept its times by
+         * the wall clock alone; they are read as of [now] ([Moment.fromWallClock], [Wait.fromWallClock]).
+         */
+        fun fromJson(o: JSONObject, now: Moment): PendingCall? = runCatching {
             val headers = o.optJSONArray("headers") ?: JSONArray()
+            val created = o.optJSONArray("created")?.let(Moment::fromJson) ?: Moment.fromWallClock(o.getLong("created"), now)
+            val attempts = o.optInt("attempts", 0)
+            // format 1's end of a pause: never tried, it was due when it was queued
+            val most = if (attempts == 0) 0 else Delivery.MAX_RETRY_MS
             PendingCall(
                 id = o.getString("id"),
                 rule = o.optString("rule"),
@@ -73,12 +82,36 @@ internal data class PendingCall(
                     headers.getJSONArray(i).let { it.getString(0) to it.getString(1) }
                 },
                 body = if (o.has("body") && !o.isNull("body")) o.getString("body") else null,
-                created = o.getLong("created"),
-                attempts = o.optInt("attempts", 0),
-                nextAt = o.optLong("nextAt", o.getLong("created")),
+                created = created,
+                attempts = attempts,
+                wait = o.optJSONObject("wait")?.let(Wait::fromJson)
+                    ?: if (o.has("nextAt")) Wait.fromWallClock(o.getLong("nextAt"), most, now) else Wait(created, 0),
                 last = o.optString("last"),
             )
         }.getOrNull()
+    }
+}
+
+/**
+ * A pause of [ms] from [from]: a call's after a failed attempt, or a server's ([Outbox]). By
+ * [Moment.ageAt], so a clock set back or forward neither holds it up nor ends it early, and after
+ * a reboot it is over [ms] after the boot at the latest.
+ */
+internal data class Wait(val from: Moment, val ms: Long) {
+    /** What is left of it at [now]; 0: over. */
+    fun left(now: Moment): Long = (ms - from.ageAt(now)).coerceAtLeast(0)
+
+    fun toJson(): JSONObject = JSONObject().put("from", from.toJson()).put("ms", ms)
+
+    companion object {
+        fun fromJson(o: JSONObject) = Wait(Moment.fromJson(o.getJSONArray("from")), o.getLong("ms"))
+
+        /**
+         * A pause the queue's first form kept as the wall clock time it ends at, [until]: what the
+         * wall clock says is left of it, but no more than [most]. Further ahead, the clock was set
+         * back since, and waiting for it to catch up is what that form got wrong.
+         */
+        fun fromWallClock(until: Long, most: Long, now: Moment) = Wait(now, (until - now.time).coerceIn(0, most))
     }
 }
 
@@ -94,6 +127,8 @@ internal class Attempt private constructor(
     private val transient: Boolean,
     /** The answer's Location header, absolute ([Http.Response]). Not for the log as it is: [Delivery.redirectNote]. */
     val location: String? = null,
+    /** The answer's Date header, as sent: what a Retry-After date counts from ([Delivery.retryAfter]). */
+    val date: String? = null,
 ) {
     val result get() = when (code) {
         null -> "failed: $error"
@@ -108,8 +143,8 @@ internal class Attempt private constructor(
     val pausesServer get() = if (code == null) transient else code < 100 || code == 429 || code in 502..504
 
     companion object {
-        fun answer(code: Int, retryAfter: String? = null, location: String? = null) =
-            Attempt(code, retryAfter, null, false, location)
+        fun answer(code: Int, retryAfter: String? = null, location: String? = null, date: String? = null) =
+            Attempt(code, retryAfter, null, false, location, date)
 
         /** [failed] for [call]: what it says holds none of the call's passwords and tokens either. */
         fun failed(e: Exception, call: PendingCall) = failed(e, call.url, call::mask)
@@ -171,9 +206,20 @@ internal object Delivery {
         val v = value?.trim().orEmpty()
         if (v.isEmpty()) return null
         if (v.all { it in '0'..'9' }) return if (v.length > 9) MAX_AGE_MS else v.toLong() * 1000
-        return runCatching {
-            ZonedDateTime.parse(v, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() - now
-        }.getOrNull()?.coerceAtLeast(0)
+        return httpDate(v)?.let { (it - now).coerceAtLeast(0) }
+    }
+
+    /**
+     * The pause [attempt]'s Retry-After asks for, [now] by the phone's wall clock. A date counts from
+     * the answer's own Date where it has one: both are by the server's clock, and the phone's may be
+     * set back. A day behind, any date would read as a day's pause, and the call would wait until it
+     * is dropped.
+     */
+    fun retryAfter(attempt: Attempt, now: Long): Long? = parseRetryAfter(attempt.retryAfter, httpDate(attempt.date) ?: now)
+
+    /** An HTTP date (RFC 9110, as RFC 1123 writes it) in milliseconds; null if [value] is none. */
+    private fun httpDate(value: String?): Long? = value?.let {
+        runCatching { ZonedDateTime.parse(it.trim(), DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() }.getOrNull()
     }
 
     private val origin = Regex("^\\s*([a-zA-Z][a-zA-Z0-9+.-]*)://(?:[^/?#]*@)?(\\[[^\\]/?#]*]|[^/?#:]*)(:[0-9]*)?")
@@ -237,8 +283,9 @@ internal object Delivery {
      * A call that keeps failing is reported on its first failure and once more when it gets through
      * or is given up, not on every retry.
      */
-    fun report(outcome: Outbox.Outcome, now: Long): Report? {
+    fun report(outcome: Outbox.Outcome, now: Moment): Report? {
         val call = outcome.call
+        val age = call.created.ageAt(now)
         val title = "Webhook for \"${call.rule}\": ${call.last}"
         val where = call.server.ifEmpty { "(no valid URL)" }
         return when (outcome) {
@@ -246,9 +293,9 @@ internal object Delivery {
                 LogKind.INFO, title,
                 when {
                     call.attempts > 1 ->
-                        "$where\nGot through on attempt ${call.attempts}, ${span(now - call.created)} after the notification."
+                        "$where\nGot through on attempt ${call.attempts}, ${span(age)} after the notification."
                     // it waited for a network
-                    now - call.created >= 60_000 -> "$where\nSent ${span(now - call.created)} after the notification."
+                    age >= 60_000 -> "$where\nSent ${span(age)} after the notification."
                     else -> where
                 },
             )
@@ -293,8 +340,11 @@ internal object Delivery {
  * connection, 429, 502 to 504, or any answer with Retry-After) is paused for as long, so the
  * others for it wait too, oldest first: a dead server gets one call per pause, not all of them.
  * A 500 pauses only its own call, so one call the server chokes on does not hold up the rest.
+ *
+ * Every time in it is a [Moment] and every pause a [Wait] (AutoAI task #1437): by the wall clock
+ * alone, a clock set back a day held the calls for a day, and one set forward dropped them as too old.
  */
-internal class Outbox(calls: List<PendingCall> = emptyList(), paused: Map<String, Long> = emptyMap()) {
+internal class Outbox(calls: List<PendingCall> = emptyList(), paused: Map<String, Wait> = emptyMap()) {
     enum class Reason { EXPIRED, FULL }
 
     class Dropped(val call: PendingCall, val reason: Reason)
@@ -306,9 +356,10 @@ internal class Outbox(calls: List<PendingCall> = emptyList(), paused: Map<String
         class GaveUp(call: PendingCall, val attempt: Attempt? = null) : Outcome(call)
     }
 
-    private val list = calls.sortedBy { it.created }.toMutableList()
-    /** Server -> no call to it before this time. */
-    private val pausedUntil = paused.toMutableMap()
+    /** Oldest first, as given. */
+    private val list = calls.toMutableList()
+    /** Server -> no call to it before this is over. */
+    private val pauses = paused.toMutableMap()
 
     init {
         tidy()
@@ -317,12 +368,14 @@ internal class Outbox(calls: List<PendingCall> = emptyList(), paused: Map<String
     val calls: List<PendingCall> get() = list.toList()
     val size get() = list.size
     fun isEmpty() = list.isEmpty()
-    fun pausedUntil(server: String): Long = pausedUntil[server] ?: 0L
+    /** What is left of [server]'s pause at [now]; 0: none. */
+    fun pauseLeft(server: String, now: Moment): Long = pauses[server]?.left(now) ?: 0L
 
     /** Queues [call] (the newest) and makes room by dropping the oldest. */
-    fun add(call: PendingCall, now: Long): List<Dropped> {
+    fun add(call: PendingCall, now: Moment): List<Dropped> {
         val dropped = expire(now).toMutableList()
-        val at = list.indexOfFirst { it.created > call.created }
+        val age = call.created.ageAt(now)
+        val at = list.indexOfFirst { it.created.ageAt(now) < age }
         if (at < 0) list += call else list.add(at, call)
         while (list.size > Delivery.MAX_WAITING) dropped += Dropped(list.removeAt(0), Reason.FULL)
         tidy()
@@ -330,8 +383,8 @@ internal class Outbox(calls: List<PendingCall> = emptyList(), paused: Map<String
     }
 
     /** Drops what has waited [Delivery.MAX_AGE_MS]. */
-    fun expire(now: Long): List<Dropped> {
-        val old = list.filter { now - it.created >= Delivery.MAX_AGE_MS }
+    fun expire(now: Moment): List<Dropped> {
+        val old = list.filter { it.created.ageAt(now) >= Delivery.MAX_AGE_MS }
         if (old.isEmpty()) return emptyList()
         list.removeAll(old)
         tidy()
@@ -339,19 +392,19 @@ internal class Outbox(calls: List<PendingCall> = emptyList(), paused: Map<String
     }
 
     /** The call to send now: the oldest one that is due, to a server that is not paused. */
-    fun next(now: Long): PendingCall? = list.firstOrNull { it.nextAt <= now && pausedUntil(it.server) <= now }
+    fun next(now: Moment): PendingCall? = list.firstOrNull { it.wait.left(now) == 0L && pauseLeft(it.server, now) == 0L }
 
-    /** When [next] will have something; null when nothing waits. */
-    fun nextWake(): Long? = list.minOfOrNull { maxOf(it.nextAt, pausedUntil(it.server)) }
+    /** How long after [now] [next] will have something: 0 if it has now, null when nothing waits. */
+    fun untilNext(now: Moment): Long? = list.minOfOrNull { maxOf(it.wait.left(now), pauseLeft(it.server, now)) }
 
     /** Takes in what an attempt of [sent] came to. */
-    fun record(sent: PendingCall, attempt: Attempt, now: Long): Outcome {
+    fun record(sent: PendingCall, attempt: Attempt, now: Moment): Outcome {
         val call = sent.copy(attempts = sent.attempts + 1, last = attempt.result)
         val i = list.indexOfFirst { it.id == sent.id }
         return when (attempt.verdict) {
             Delivery.Verdict.DELIVERED -> {
                 if (i >= 0) list.removeAt(i)
-                pausedUntil.remove(call.server)
+                pauses.remove(call.server)
                 tidy()
                 Outcome.Delivered(call)
             }
@@ -362,35 +415,68 @@ internal class Outbox(calls: List<PendingCall> = emptyList(), paused: Map<String
             }
             // dropped while it was being sent (the queue was full): the log said so already
             Delivery.Verdict.RETRY -> if (i < 0) Outcome.GaveUp(call) else {
-                val asked = Delivery.parseRetryAfter(attempt.retryAfter, now)
+                val asked = Delivery.retryAfter(attempt, now.time)
                 val delay = Delivery.retryDelay(call.attempts, asked)
-                val next = call.copy(nextAt = now + delay)
+                val next = call.copy(wait = Wait(now, delay))
                 list[i] = next
-                if (attempt.pausesServer || asked != null) pausedUntil[call.server] = next.nextAt
+                if (attempt.pausesServer || asked != null) pauses[call.server] = next.wait
                 Outcome.Retrying(next, delay)
             }
         }
     }
 
+    /**
+     * Puts every time in here on [now]'s clocks ([Moment.rebased]), so that a clock set back or
+     * forward since does not count after a reboot, where only the wall clock tells. True when that
+     * moved one into this boot or by more than [REBASE_SLACK_MS]: worth writing down. The two clocks
+     * drift apart by milliseconds anyway.
+     */
+    fun rebase(now: Moment): Boolean {
+        var moved = false
+        fun Moment.onNow() = rebased(now).also {
+            if (it.boot != boot || abs(it.time - time) > REBASE_SLACK_MS) moved = true
+        }
+        fun Wait.onNow() = copy(from = from.onNow())
+        for (i in list.indices) list[i].let { list[i] = it.copy(created = it.created.onNow(), wait = it.wait.onNow()) }
+        for (e in pauses.entries) e.setValue(e.value.onNow())
+        return moved
+    }
+
     /** A pause is only kept for a server something still waits for. */
     private fun tidy() {
         val servers = list.mapTo(HashSet()) { it.server }
-        pausedUntil.keys.retainAll(servers)
+        pauses.keys.retainAll(servers)
     }
 
     fun toJson(): JSONObject = JSONObject()
-        .put("format", 1)
+        .put("format", FORMAT)
         .put("calls", JSONArray().also { arr -> list.forEach { arr.put(it.toJson()) } })
-        .put("paused", JSONObject().also { o -> pausedUntil.forEach { (k, v) -> o.put(k, v) } })
+        .put("paused", JSONObject().also { o -> pauses.forEach { (k, v) -> o.put(k, v.toJson()) } })
 
     companion object {
-        /** A call that does not read is left out; the rest stay. */
-        fun fromJson(o: JSONObject): Outbox {
+        /** 2: times as [Moment]s, pauses as [Wait]s. 1 (builds after 0.4.1 only): by the wall clock alone. */
+        const val FORMAT = 2
+        /** [rebase] moves a time by more only when a clock was set. */
+        const val REBASE_SLACK_MS = 60_000L
+
+        /**
+         * A call that does not read is left out; the rest stay. Format 1's times by the wall clock
+         * are read as of [now]: as long ago as the wall clock says, a pause cut to what is left of it
+         * by the wall clock, at most [Delivery.MAX_RETRY_MS] ([PendingCall.fromJson]).
+         */
+        fun fromJson(o: JSONObject, now: Moment): Outbox {
             val calls = o.optJSONArray("calls") ?: JSONArray()
             val paused = o.optJSONObject("paused")
             return Outbox(
-                (0 until calls.length()).mapNotNull { i -> calls.optJSONObject(i)?.let(PendingCall::fromJson) },
-                paused?.keys()?.asSequence()?.associateWith { paused.optLong(it) }.orEmpty(),
+                (0 until calls.length())
+                    .mapNotNull { i -> calls.optJSONObject(i)?.let { PendingCall.fromJson(it, now) } }
+                    .sortedByDescending { it.created.ageAt(now) },
+                paused?.keys()?.asSequence()?.mapNotNull { server ->
+                    runCatching {
+                        server to (paused.optJSONObject(server)?.let(Wait::fromJson)
+                            ?: Wait.fromWallClock(paused.getLong(server), Delivery.MAX_RETRY_MS, now))
+                    }.getOrNull()
+                }?.toMap().orEmpty(),
             )
         }
     }

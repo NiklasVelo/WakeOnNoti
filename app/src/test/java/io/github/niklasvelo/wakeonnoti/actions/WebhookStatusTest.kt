@@ -3,6 +3,7 @@ package io.github.niklasvelo.wakeonnoti.actions
 import io.github.niklasvelo.wakeonnoti.data.Credentials
 import io.github.niklasvelo.wakeonnoti.data.LogEntry
 import io.github.niklasvelo.wakeonnoti.data.LogKind
+import io.github.niklasvelo.wakeonnoti.data.Moment
 import io.github.niklasvelo.wakeonnoti.data.RuleAction
 import io.github.niklasvelo.wakeonnoti.engine.NotiEvent
 import org.junit.After
@@ -30,6 +31,7 @@ import kotlin.concurrent.thread
  */
 class WebhookStatusTest {
     private val now = 1_764_900_000_000L
+    private fun at(ms: Long) = Moment(now + ms, 3_600_000 + ms, 7)
 
     /**
      * "/302?to=/200" answers 302 with "Location: /200", "/503" a plain 503. [got] holds every
@@ -88,7 +90,7 @@ class WebhookStatusTest {
 
     private fun call(method: String, url: String, headers: String = "") = Webhook.prepare(
         RuleAction.Webhook(url = url, method = method, headers = headers, body = "hello"), "Doorbell",
-        NotiEvent(pkg = "org.example.chat", appName = "Chat", title = "Anna", text = "wake up", time = now), now,
+        NotiEvent(pkg = "org.example.chat", appName = "Chat", title = "Anna", text = "wake up", time = now), at(0),
     )
 
     private fun send(method: String, path: String): Attempt {
@@ -175,11 +177,11 @@ class WebhookStatusTest {
         val call = call("POST", server.base + redirect(302, "/new/hook"))
         val box = Outbox(listOf(call))
 
-        val outcome = box.record(call, WebhookQueue.attempt(call), now)
+        val outcome = box.record(call, WebhookQueue.attempt(call), at(0))
 
         assertTrue(outcome is Outbox.Outcome.GaveUp)
         assertTrue(box.isEmpty())
-        val report = Delivery.report(outcome, now)!!
+        val report = Delivery.report(outcome, at(0))!!
         assertEquals(LogKind.ERROR, report.kind)
         assertEquals("Webhook for \"Doorbell\": HTTP 302 redirect, not retried", report.title)
         assertEquals("${server.base}\nRedirects to ${server.base}/new/hook\n$note", report.text)
@@ -192,13 +194,13 @@ class WebhookStatusTest {
     fun `a redirect after failed attempts says both`() {
         val call = call("POST", "http://hooks.example/a")
         val box = Outbox(listOf(call))
-        box.record(call, Attempt.answer(503), now)
+        box.record(call, Attempt.answer(503), at(0))
 
-        val outcome = box.record(box.calls.single(), Attempt.answer(308, location = "https://hooks.example/a"), now + 5_000)
+        val outcome = box.record(box.calls.single(), Attempt.answer(308, location = "https://hooks.example/a"), at(5_000))
 
         assertEquals(
             "http://hooks.example\nRedirects to https://hooks.example/a\n$note\nGiven up on attempt 2.",
-            Delivery.report(outcome, now + 5_000)!!.text,
+            Delivery.report(outcome, at(5_000))!!.text,
         )
     }
 

@@ -13,6 +13,8 @@ import android.net.NetworkCapabilities
 import android.util.AtomicFile
 import android.util.Log
 import io.github.niklasvelo.wakeonnoti.data.EventLog
+import io.github.niklasvelo.wakeonnoti.data.Moment
+import io.github.niklasvelo.wakeonnoti.data.Store
 import org.json.JSONObject
 import java.io.File
 import java.io.FileNotFoundException
@@ -31,6 +33,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * the process and a restart) when it does not; whichever comes first sends, one call at a time.
  * Without a network nothing is tried and no attempt is counted: the job and a network callback
  * send as soon as one is back.
+ *
+ * Its times are [Moment]s ([Outbox]), and every run puts them on today's clocks ([Outbox.rebase]):
+ * a clock set since does not count even after a reboot, where only the wall clock tells.
  */
 @SuppressLint("StaticFieldLeak")  // [app] is the application context, which lives as long as the process
 object WebhookQueue {
@@ -55,11 +60,18 @@ object WebhookQueue {
     private val kickQueued = AtomicBoolean(false)
     private var timer: ScheduledFuture<*>? = null
 
+    /** After Store.init: [now] needs its boot count. */
     fun init(context: Context) {
         app = context.applicationContext
         file = AtomicFile(File(app.noBackupFilesDir, FILE))
-        val loaded = load()
-        synchronized(lock) { outbox = loaded }
+        val now = now()
+        val loaded = load(now)
+        synchronized(lock) {
+            outbox = loaded
+            // written at once: on today's clocks, and an older form ([Outbox.fromJson]) is read as of now only once
+            loaded.rebase(now)
+            if (!loaded.isEmpty()) save()
+        }
         watchNetwork()
         // what waited when the process ended: the job may be far off, or never come (no network yet)
         if (!loaded.isEmpty()) kick()
@@ -86,7 +98,7 @@ object WebhookQueue {
             call.url, call.method, call.headers.toMap(), call.body?.toByteArray(Charsets.UTF_8),
             followRedirects = call.method == "GET",
         )
-        Attempt.answer(r.code, r.retryAfter, r.location)
+        Attempt.answer(r.code, r.retryAfter, r.location, r.date)
     } catch (e: Exception) {
         Attempt.failed(e, call)
     }
@@ -109,7 +121,11 @@ object WebhookQueue {
     private fun drain(finished: (() -> Unit)? = null) {
         var offline = false
         try {
-            log(Delivery.report(synchronized(lock) { outbox.expire(now()).also { if (it.isNotEmpty()) save() } }))
+            log(Delivery.report(synchronized(lock) {
+                val now = now()
+                val moved = outbox.rebase(now)
+                outbox.expire(now).also { if (moved || it.isNotEmpty()) save() }
+            }))
             offline = !online()
             if (offline) return
             while (true) {
@@ -130,18 +146,20 @@ object WebhookQueue {
         }
     }
 
-    /** The timer and the job for the next due call, or neither when nothing waits. */
+    /**
+     * The timer and the job for the next due call, or neither when nothing waits. Both wait by the
+     * clock since boot (the timer on System.nanoTime), as the delay is measured ([Outbox.untilNext]).
+     */
     private fun schedule(offline: Boolean) {
-        val wake = synchronized(lock) { outbox.nextWake() }
+        val delay = synchronized(lock) { outbox.untilNext(now()) }
         timer?.cancel(false)
         timer = null
         val js = app.getSystemService(JobScheduler::class.java)
         try {
-            if (wake == null) {
+            if (delay == null) {
                 js.cancel(JOB_ID)
                 return
             }
-            val delay = (wake - now()).coerceAtLeast(0)
             timer = sender.schedule(
                 { kick() },
                 if (offline) OFFLINE_RECHECK_MS else delay.coerceAtLeast(MIN_TIMER_MS),
@@ -187,7 +205,7 @@ object WebhookQueue {
         }
     }
 
-    private fun load(): Outbox {
+    private fun load(now: Moment): Outbox {
         val text = try {
             String(file.readFully(), Charsets.UTF_8)
         } catch (_: FileNotFoundException) {
@@ -197,7 +215,7 @@ object WebhookQueue {
             return Outbox()
         }
         return try {
-            Outbox.fromJson(JSONObject(text))
+            Outbox.fromJson(JSONObject(text), now)
         } catch (e: Exception) {
             // no copy kept: it holds headers with tokens, and what it held cannot be sent anyway.
             // Nor the exception in logcat: org.json quotes the whole file in its message
@@ -232,7 +250,7 @@ object WebhookQueue {
     private fun log(reports: List<Delivery.Report>) =
         reports.forEach { EventLog.add(it.kind, it.title, it.text) }
 
-    private fun now() = System.currentTimeMillis()
+    private fun now() = Store.now()
 }
 
 /** Sends what waits once there is a network, also after the process ended or the phone restarted. */
