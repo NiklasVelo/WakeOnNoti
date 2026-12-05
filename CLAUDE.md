@@ -157,6 +157,29 @@ AutoAI task #1414 (2026-12-05), after the build had stood still since 0.1 (AGP 8
   Kotlin 2.5's unused-return-value check on the `runCatching { }` that swallow on purpose; material3's deprecated
   `Slider` overload (`RuleEditor`). `bundleOf`, deprecated in core-ktx 1.19, was replaced (`AlarmInfo.toBundle`).
 
+## targetSdk 36
+
+AutoAI task #1414 (2026-12-05): Google Play takes new apps and updates only with targetSdk 36 since 2026-08-31 (35
+keeps an app that is already there available). What 36 switches on, on Android 16 and later only (on Android 15 the
+app behaves as with 35), and what it means here, read from Android's "Behavior changes: Apps targeting Android 16":
+
+- **No opting out of edge-to-edge** (`windowOptOutEdgeToEdgeEnforcement` is ignored). Never used: `MainActivity`
+  calls `enableEdgeToEdge()` and every screen is a `Scaffold` with its insets; `AlarmActivity` pads its content by
+  `systemBarsPadding()`. Android 15 already enforced edge-to-edge for 35.
+- **Predictive back:** `onBackPressed` is no longer called and `KEYCODE_BACK` not dispatched. Neither is used: back
+  goes through Compose's `BackHandler` (`MainActivity`'s screen stack, `RuleEditor`), which is the supported way.
+  At the home screen no handler is on, so the system animates back to the launcher.
+- **Orientation and resizability are ignored on large screens** (smallest width >= 600 dp). Nothing is fixed in
+  the manifest.
+- **`elegantTextHeight` is ignored, `scheduleAtFixedRate` runs a missed period only once:** neither is used.
+- Opt-in only, not taken: strict intent matching (`intentMatchingFlags`), the local network permission.
+- For all apps on Android 16, whatever their target (so the 0.4.x on a phone with 16 already lives with them):
+  JobScheduler's runtime quota also for jobs started in the foreground or beside a foreground service (the
+  watchdog's and the webhook queue's jobs are short), the hardening against intent redirection (the updater starts
+  the installer's own intent from `EXTRA_INTENT`, which the system made), broadcast priorities only within a process.
+- **Coming with 37** (not asked by Play yet): the local network permission becomes enforced. A webhook to a LAN
+  address (Home Assistant, a NAS, AutoAI's local test server) will then need it.
+
 ## Dependency locks
 
 Gradle's dependency locking (AutoAI's task #1227): every version the build resolves to stands in a lockfile that is
