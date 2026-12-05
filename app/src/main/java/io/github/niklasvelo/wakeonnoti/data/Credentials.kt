@@ -172,7 +172,8 @@ object Credentials {
         return out
     }
 
-    private val jsonPair = Regex(""""((?:[^"\\]|\\.){1,64})"\s*:\s*"((?:[^"\\]|\\.)*)"""")
+    // the value without recursion per character: a long one would overflow the stack
+    private val jsonPair = Regex(""""((?:[^"\\]|\\.){1,64})"\s*:\s*"([^"\\]*+(?:\\.[^"\\]*+)*+)"""")
     private val formPair = Regex("""(?:^|[&?\s])([A-Za-z0-9_.\[\]-]+)=([^&\s"]+)""")
 
     /** The passwords and tokens in a body: JSON string values and form values. */
@@ -243,6 +244,20 @@ object Credentials {
 
     /** Every URL in [text] through [maskUrl]: for messages that quote one, and for log entries written before. */
     fun maskUrlsIn(text: String): String = urlInText.replace(text) { maskUrl(it.value) }
+
+    /**
+     * A webhook's log entry as versions up to 0.4.1 wrote it: title `Webhook for "rule": result`,
+     * text the rule's whole URL as typed - a Telegram bot token, a password - and a result that
+     * could quote it. Entries written since have the same titles and name only the server there,
+     * which stays as it is. Every other entry is left alone.
+     */
+    fun maskOldEntry(e: LogEntry): LogEntry {
+        val result = e.title.startsWith("Webhook for \"") && ("\": HTTP " in e.title || "\": failed: " in e.title)
+        if (!result) return e
+        // a URL as typed is one line; newer entries may add more after the server
+        if ('\n' in e.text) return e.copy(title = maskUrlsIn(e.title), text = maskUrlsIn(e.text))
+        return e.copy(title = scrub(e.title, RuleAction.Webhook(url = e.text, headers = "", body = "")), text = maskUrl(e.text))
+    }
 
     /**
      * [text] (an error message, a result) fit for a log of [a]: its passwords and tokens wherever

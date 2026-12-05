@@ -450,14 +450,21 @@ Offline: `svc wifi disable` and `svc data disable`.
     message is masked where it is made, `Attempt.failed(e, call)` (`PendingCall.mask`), so log,
     logcat and the queue's `last` all get it masked. A refusal (`Webhook.send`/`test`) names the
     server too. Neither config.json's nor the queue file's org.json exception goes to logcat: its
-    message is the whole file.
+    message is the whole file. Old entries are masked when the log is read (`Credentials.maskOldEntry`):
+    their URL is the entry's *text*. The first version of this looked in `pkg` and masked nothing; a
+    hand-written fixture had hidden that, so take such fixtures from the code that wrote the old file.
   - The http:// warning (`inClear`) is shown under the URL and once more on save when the webhook
     changed; it never blocks. Local servers (Home Assistant, AutoAI's test server) get it as well.
   Verified on the emulator (2026-12-05, API 35, debug build, a second AVD): a config.json with a
   Telegram bot token and a Bearer token split at the first start (lastgood keeps them), failed
-  webhooks and an old log entry with the token masked in log.json, nothing in logcat; `bmgr backupnow`
+  webhooks with the token masked in log.json, nothing in logcat; `bmgr backupnow`
   + `pm clear` + `bmgr restore 1 <pkg>` brought back config.json alone, without tokens; both rules then
   showed the hint, their webhooks were refused with a log entry; a token typed in again (after the
   http:// dialog) went to secrets.json only, and the unused marker left it.
+  After the rebase onto the queue (same day): a debug build of v0.4.1 wrote its own log entry with the
+  bot token, the branch's build over it (`install -r`) masked it and split config.json; the queued
+  calls' entries named the server only, no token in log.json or logcat; without secrets.json both
+  webhooks were refused and nothing queued; a broken queue file left nothing of itself in logcat.
+  A header Android refuses was not provoked on the device (unit-tested only).
 - **local.properties needs escaped backslashes** (`sdk.dir=D\:\\Android\\sdk`);
   an unescaped path fails with a German "Syntax für den Dateinamen" IOException.

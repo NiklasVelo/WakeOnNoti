@@ -103,6 +103,43 @@ class CredentialsTest {
         assertEquals("Webhook for \"x\": HTTP 200", Credentials.maskUrlsIn("Webhook for \"x\": HTTP 200"))
     }
 
+    // ------------------------------------------- log entries of 0.4.1 and older --
+
+    /** As Webhook.send wrote it up to 0.4.1: `EventLog.add(kind, "Webhook for \"$rule\": $result", a.url)`. */
+    private fun oldEntry(result: String, url: String) = LogEntry(1, LogKind.ERROR, "Webhook for \"Tg\": $result", text = url)
+
+    @Test
+    fun `an old entry has the whole URL as its text, which is masked`() {
+        val masked = Credentials.maskOldEntry(oldEntry("HTTP 401", telegramUrl))
+
+        assertEquals("Webhook for \"Tg\": HTTP 401", masked.title)
+        assertEquals("https://api.telegram.org/bot***/sendMessage?chat_id=-1001234567890&text={app}: {text}", masked.text)
+    }
+
+    @Test
+    fun `an old result that quotes the URL is masked too, with or without a scheme`() {
+        val whole = Credentials.maskOldEntry(oldEntry("failed: unexpected end of stream on $discordUrl", discordUrl))
+        val bare = "api.telegram.org/bot$botToken/send"
+        val noScheme = Credentials.maskOldEntry(oldEntry("failed: no protocol: $bare", bare))
+
+        listOf(whole.title, whole.text).forEach { assertFalse(it, it.contains(discordToken)) }
+        assertEquals("Webhook for \"Tg\": failed: no protocol: api.telegram.org/bot***/send", noScheme.title)
+        assertEquals("api.telegram.org/bot***/send", noScheme.text)
+    }
+
+    @Test
+    fun `entries written since, and all others, stay as they are`() {
+        listOf(
+            oldEntry("HTTP 200", "https://ntfy.sh"),
+            oldEntry("HTTP 503, will retry", "http://nas.local:8080\nTried again with growing pauses for up to 24 hours."),
+            oldEntry("failed: timeout", "(no valid URL)"),
+            LogEntry(1, LogKind.ERROR, "Webhook for \"a@b\" dropped: 100 newer ones were waiting", "“a@b” to https://ntfy.sh: not tried yet"),
+            LogEntry(1, LogKind.ERROR, "Webhook for \"Tg\": not sent, its password or token is missing", "Replace each {secret:…} with it."),
+            // what a notification said is the user's, not a webhook's
+            LogEntry(1, LogKind.NOTIFICATION, "Mail: link", "https://x.example/reset?token=abc123", "com.mail"),
+        ).forEach { assertEquals(it, Credentials.maskOldEntry(it)) }
+    }
+
     // ---------------------------------------------------------- what counts --
 
     @Test
@@ -150,6 +187,14 @@ class CredentialsTest {
         val form = "token=azGdj3k9&user=me&message={text}"
         assertEquals(listOf("azGdj3k9"), Credentials.inBody(form).map { form.substring(it.range) })
         assertTrue(Credentials.inBody(RuleAction.Webhook.DEFAULT_BODY).isEmpty())
+    }
+
+    @Test
+    fun `a long body is read to its end, whatever its length and escapes`() {
+        for (value in listOf("a".repeat(200_000), "line\\n".repeat(50_000))) {
+            val body = """{"message": "$value", "token": "abc"}"""
+            assertEquals(listOf("abc"), Credentials.inBody(body).map { body.substring(it.range) })
+        }
     }
 
     // ------------------------------------------------------------- http:// --

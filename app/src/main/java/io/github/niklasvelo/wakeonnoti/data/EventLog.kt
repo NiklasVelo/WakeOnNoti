@@ -43,7 +43,8 @@ object EventLog {
             val arr = JSONArray(String(file.readFully(), Charsets.UTF_8))
             (0 until arr.length()).map { i ->
                 val o = arr.getJSONObject(i)
-                withoutCredentials(
+                // up to 0.4.1 a webhook's entry held its whole URL; the next save writes it masked
+                Credentials.maskOldEntry(
                     LogEntry(
                         time = o.getLong("time"),
                         kind = LogKind.valueOf(o.getString("kind")),
@@ -55,14 +56,6 @@ object EventLog {
             }
         }.getOrDefault(emptyList())
     }
-
-    /**
-     * Versions up to 0.4.1 logged a webhook's whole URL (where its entry has the package) and
-     * error messages as they were: a Telegram bot token, a password in the URL. A package name never
-     * holds "://", so only those entries change; the next save writes them so.
-     */
-    private fun withoutCredentials(e: LogEntry) =
-        if ("://" !in e.pkg) e else e.copy(title = Credentials.maskUrlsIn(e.title), pkg = Credentials.maskUrl(e.pkg))
 
     fun add(kind: LogKind, title: String, text: String = "", pkg: String = "") {
         val entry = LogEntry(System.currentTimeMillis(), kind, title, text.take(2000), pkg)
