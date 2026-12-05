@@ -89,7 +89,9 @@ the policy current at the time, these are from memory:
   binding check), `ListenerDoctor` (self-check every 2 min + on resume/boot/job, repair
   ladder, outage notification, the status the UI shows), `Health` (permission checks,
   fix intents, `rebind()`/`nudge()`), `RebindNudge` (dummy component the nudge flips),
-  `Watchdog` (15-min job, boot receiver, optional keep-alive FGS), `Notifications`,
+  `Watchdog` (15-min job, the one-shot check job after a disconnect, boot receiver, optional
+  keep-alive FGS), `CheckHold` (holds a job or a broadcast until the doctor's check is over, with a
+  time limit; no Android, unit-tested), `Notifications`,
   `AutoAiCleanup` (removes what 0.2.9 and older left on the phone, once).
 - `alarm/` - `AlarmService` (mediaPlayback FGS, alarm stream, vibration,
   auto-stop), `AlarmActivity` (full-screen over lock screen).
@@ -205,6 +207,26 @@ Offline: `svc wifi disable` and `svc data disable`.
   it is disabled deletes notification access. Hence `RebindNudge`. Verified on the
   emulator; the One UI state itself is not reproducible there (stock Android restarted
   every crash and force-stop by itself).
+- **A repair needs a job or a broadcast that is still open (AutoAI task #1407).** With its listener
+  gone the process holds nothing: it falls to cached (procState 19), and the freezer freezes it 10 s
+  later (`freeze_debounce_timeout`), so a check posted on the doctor's thread for later does not run.
+  Up to 0.4.1 the watchdog job reported done after 32 ms with its repair still running, the boot
+  receiver returned before its check 15 s later, and a disconnect's own check at +15 s never ran
+  (emulator: listener dropped in the background, process frozen at ~15 s, still dropped a minute
+  later). Now `CheckHold` holds the job (limit 2 min) and the BOOT_COMPLETED / MY_PACKAGE_REPLACED
+  broadcast (`goAsync`, limit 45 s) until `ListenerDoctor.checkThen` calls back. Both broadcasts are
+  background ones, ANR after 60 s (foreground: 10 s); read in AOSP `ActivityManagerService`,
+  `UserController`, pm `BroadcastHelper`. The receiver ends as soon as the listener is live, else
+  after the 15 s grace and the repair. A disconnect also schedules a one-shot job
+  (`Watchdog.checkLater`, id 2, >= 15 s), which wakes a frozen process. Scheduling an id whose job
+  runs stops that job, hence the `getPendingJob` check. Android 8-13 hand BOOT_COMPLETED to one app's
+  receiver after the other: there a hold delays the apps after ours, only when the listener is not
+  bound within 15 s. Verified on the emulator (2026-12-05, API 35, debug build): job 1 forced right
+  after a drop held 1.5 s through the repair; the check job repaired a frozen process ~28 s after a
+  drop; an update with a snoozed listener held MY_PACKAGE_REPLACED 16.5 s (procState 11, not frozen)
+  through the repair; a real reboot found the listener bound, boot check done after 14 ms. A
+  broadcast sent from a root shell made `dumpsys notification` list the listener as live while NMS
+  had not bound it: trust NMS's own log lines and the app's.
 - **`hasAccess()` must ask NotificationManager** (`isNotificationListenerAccessGranted`),
   not Settings.Secure: the setting lags, and right after access was granted the doctor saw
   a connected listener with "no access" and posted a false outage notification.

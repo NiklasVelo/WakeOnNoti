@@ -12,6 +12,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -19,9 +20,13 @@ import io.github.niklasvelo.wakeonnoti.BuildConfig
 import io.github.niklasvelo.wakeonnoti.data.EventLog
 import io.github.niklasvelo.wakeonnoti.data.Store
 import io.github.niklasvelo.wakeonnoti.update.Updater
+import java.util.concurrent.ConcurrentHashMap
 
 object Watchdog {
+    internal const val TAG = "Watchdog"
     private const val JOB_ID = 1
+    /** The one-shot check after a disconnect ([checkLater]). */
+    internal const val CHECK_JOB_ID = 2
     private const val PERIOD_MS = 15 * 60 * 1000L
 
     fun schedule(c: Context) {
@@ -35,40 +40,110 @@ object Watchdog {
         )
     }
 
+    /**
+     * A check in [delayMs] that holds the process while it runs, as [ListenerDoctor.onDisconnected]
+     * asks for: its own delayed check runs only if the process, its listener gone, is still alive
+     * and not frozen by then. One at a time: scheduling it anew would stop one that is running.
+     */
+    fun checkLater(c: Context, delayMs: Long) {
+        try {
+            val js = c.getSystemService(JobScheduler::class.java)
+            if (js.getPendingJob(CHECK_JOB_ID) != null) return  // one waits or runs already
+            js.schedule(
+                JobInfo.Builder(CHECK_JOB_ID, ComponentName(c, WatchdogJob::class.java))
+                    .setMinimumLatency(delayMs)
+                    .build()
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "could not schedule a check", e)
+        }
+    }
+
+    /** How the hold of a job or of the boot broadcast ended ([CheckHold]), for logcat. */
+    internal fun logHold(what: String, outcome: CheckHold.Outcome, startedAt: Long, limitMs: Long) {
+        if (outcome == CheckHold.Outcome.TIMED_OUT) {
+            Log.w(TAG, "$what: the check took over ${limitMs / 1000} s, finished without it")
+        } else {
+            Log.i(TAG, "$what: $outcome after ${SystemClock.elapsedRealtime() - startedAt} ms")
+        }
+    }
 }
 
+/**
+ * Runs the doctor's check (and, every 15 minutes, the update check) and tells Android it is done
+ * only once that check and its repair are over ([CheckHold]): from then on Android may freeze or
+ * kill the process, and a repair it ran into would stop halfway.
+ */
 class WatchdogJob : JobService() {
+    /** By job id: the periodic watchdog and [Watchdog.checkLater]'s check may run at once. */
+    private val holds = ConcurrentHashMap<Int, CheckHold>()
+
     override fun onStartJob(params: JobParameters): Boolean {
-        Thread {
-            try {
+        val id = params.jobId
+        val hold = CheckHold(LIMIT_MS, { what, e -> Log.w(Watchdog.TAG, "job $id: $what failed", e) }) {
+            jobFinished(params, false)
+        }
+        holds[id] = hold
+        val startedAt = SystemClock.elapsedRealtime()
+        Thread({
+            val outcome = hold.run(
                 // the doctor's own 2-minute check stops when Android freezes or kills the
                 // process; this job is what wakes it again
-                ListenerDoctor.checkSoon()
-                Updater.backgroundCheck(applicationContext)
-            } catch (e: Exception) {
-                Log.w("Watchdog", "check failed", e)
-            } finally {
-                jobFinished(params, false)
-            }
-        }.start()
+                check = { done -> ListenerDoctor.checkThen(done = done) },
+                alongside = { if (id != Watchdog.CHECK_JOB_ID) Updater.backgroundCheck(applicationContext) },
+            )
+            holds.remove(id, hold)
+            Watchdog.logHold("job $id", outcome, startedAt, LIMIT_MS)
+        }, "watchdog-job-$id").start()
         return true
     }
 
-    override fun onStopJob(params: JobParameters) = true
+    override fun onStopJob(params: JobParameters): Boolean {
+        holds.remove(params.jobId)?.stop()
+        return true
+    }
+
+    private companion object {
+        /**
+         * A repair takes up to ~20 s, and as long again if it waits behind one already running.
+         * Android stops a job after 10 minutes at the latest.
+         */
+        const val LIMIT_MS = 2 * 60_000L
+    }
 }
 
-/** Boot and app updates both leave the listener unbound until Android gets around to it. */
+/**
+ * Boot and app updates both leave the listener unbound until Android gets around to it.
+ * The broadcast stays open until the doctor's check and its repair are over ([CheckHold]).
+ */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) {
-        // App.onCreate already started the doctor; this makes sure it looks once the
-        // system had its chance to bind the listener by itself
-        ListenerDoctor.checkSoon(ListenerDoctor.GRACE_MS)
         KeepAliveService.sync(c)
         if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             EventLog.info("Updated to ${BuildConfig.VERSION_NAME}")
             // the installer closed the app; give the user a way back in
             Notifications.updated(c)
         }
+        // App.onCreate already started the doctor; this makes sure it looks once the
+        // system had its chance to bind the listener by itself - and holds the process until then
+        val pending = goAsync()
+        val startedAt = SystemClock.elapsedRealtime()
+        Thread({
+            val hold = CheckHold(LIMIT_MS, { what, e -> Log.w(Watchdog.TAG, "boot check: $what failed", e) }) {
+                pending.finish()
+            }
+            val outcome = hold.run(check = { done -> ListenerDoctor.checkThen(ListenerDoctor.GRACE_MS, done) })
+            Watchdog.logHold("boot check", outcome, startedAt, LIMIT_MS)
+        }, "boot-check").start()
+    }
+
+    private companion object {
+        /**
+         * Android calls a broadcast that is held 60 s an ANR (BOOT_COMPLETED and
+         * MY_PACKAGE_REPLACED are background broadcasts; foreground ones get 10 s). The check
+         * takes up to [ListenerDoctor.GRACE_MS] for the system's own bind plus ~20 s of repair.
+         */
+        const val LIMIT_MS = 45_000L
     }
 }
 

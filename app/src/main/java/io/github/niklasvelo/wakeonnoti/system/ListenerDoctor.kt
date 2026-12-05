@@ -3,6 +3,7 @@ package io.github.niklasvelo.wakeonnoti.system
 import android.content.Context
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.text.format.DateFormat
 import android.util.Log
 import io.github.niklasvelo.wakeonnoti.data.EventLog
@@ -31,6 +32,11 @@ import java.util.Date
  * Everything runs on one thread, so attempts never overlap. Each check that finds it connected
  * moves the time a reconnect catches up from (CatchUp): what came after it, during an outage,
  * still fires.
+ *
+ * A process whose listener is gone has nothing that keeps it running, and Android freezes or
+ * kills it soon after; the 2-minute check then stops with it. So the watchdog job and the boot
+ * receiver hold the process until their check and its repair are over ([checkThen], [CheckHold]),
+ * and a disconnect also schedules a job for its delayed check ([Watchdog.checkLater]).
  */
 object ListenerDoctor {
     enum class State { CHECKING, CONNECTED, DISCONNECTED, NO_ACCESS }
@@ -49,6 +55,7 @@ object ListenerDoctor {
     private const val CHECK_EVERY_MS = 2 * 60_000L
     /** Leaves room for the system's own bind on process start, or its single 10 s retry. */
     const val GRACE_MS = 15_000L
+    private const val SETTLE_POLL_MS = 500L
     private const val STEP_WAIT_MS = 10_000L
     /** Automatic repairs after 1, 2, 3, 4+ failures (manual ones and app opens always run). */
     private val BACKOFF_MIN = longArrayOf(2, 5, 15, 30)
@@ -81,6 +88,32 @@ object ListenerDoctor {
         handler.postDelayed({ check(manual = false, userPresent = userPresent) }, delayMs)
     }
 
+    /**
+     * For a job or a broadcast, which holds the process until [done] ([CheckHold]): checks like
+     * [checkSoon] and calls [done] once the check, and the repair it may start, is over - also
+     * when it failed. [settleMs] first gives the system that long to bind the listener by itself
+     * (boot, update): the check runs as soon as the listener is live, or when the time is up.
+     */
+    fun checkThen(settleMs: Long = 0, done: () -> Unit) {
+        val until = SystemClock.elapsedRealtime() + settleMs
+        val run = object : Runnable {
+            override fun run() {
+                if (SystemClock.elapsedRealtime() < until && !NotiListener.isLive()) {
+                    handler.postDelayed(this, SETTLE_POLL_MS)
+                    return
+                }
+                try {
+                    check(manual = false, userPresent = false)
+                } catch (e: Exception) {
+                    Log.w(TAG, "check failed", e)
+                } finally {
+                    done()
+                }
+            }
+        }
+        if (!handler.post(run)) done()  // the doctor's thread is gone: nothing would check
+    }
+
     /** The Repair button. */
     fun repairNow() {
         handler.post { check(manual = true, userPresent = true) }
@@ -94,6 +127,9 @@ object ListenerDoctor {
         handler.post { record(probe()) }
         // repair only after the grace time: an update or an access change looks the same at first
         checkSoon(GRACE_MS)
+        // and again as a job: with its listener gone, the process may be frozen or killed before
+        // then; the job wakes it and holds it while it checks and repairs
+        Watchdog.checkLater(app, GRACE_MS)
     }
 
     private fun probe(): State = when {
