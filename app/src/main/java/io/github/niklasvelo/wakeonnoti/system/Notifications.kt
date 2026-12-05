@@ -32,6 +32,12 @@ object Notifications {
     const val PROBLEM_ID = 5
     const val RULES_ID = 6
 
+    /**
+     * At every process start, and again when the listener connects: Android takes setBypassDnd only
+     * from an app with Do Not Disturb access, which notification access includes, so the channels made
+     * at the first start, before access was given, came out without it. It keeps Do Not Disturb from
+     * holding back the notification; it does not make a muted alarm audible ([DndCheck]).
+     */
     fun createChannels(c: Context) {
         val alarmAudio = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ALARM)

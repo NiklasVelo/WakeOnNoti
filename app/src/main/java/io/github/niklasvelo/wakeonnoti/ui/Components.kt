@@ -61,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -70,6 +71,7 @@ import io.github.niklasvelo.wakeonnoti.data.EventLog
 import io.github.niklasvelo.wakeonnoti.data.Store
 import io.github.niklasvelo.wakeonnoti.engine.label
 import io.github.niklasvelo.wakeonnoti.system.Apps
+import io.github.niklasvelo.wakeonnoti.system.DndCheck
 import io.github.niklasvelo.wakeonnoti.system.Health
 import io.github.niklasvelo.wakeonnoti.system.KeepAliveService
 import io.github.niklasvelo.wakeonnoti.system.ListenerDoctor
@@ -115,9 +117,12 @@ private fun rememberChecks(): List<Check> {
     val tick by Health.tick.collectAsState()
     val doctor by ListenerDoctor.status.collectAsState()
     val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { Health.tick.value++ }
+    // Do Not Disturb is switched from the quick settings, over the app: no resume, only the focus comes back
+    val focused = LocalWindowInfo.current.isWindowFocused
 
-    return remember(tick, doctor.state, doctor.repairing, doctor.lastRepair) {
+    return remember(tick, doctor.state, doctor.repairing, doctor.lastRepair, focused) {
         val access = Health.hasAccess(context)
+        val dnd = Health.doNotDisturb(context)
         listOf(
             Check(access, "Notification access",
                 "Off – WakeOnNoti sees nothing until you allow it. Toggle greyed out? Open App info → ⋮ → Allow restricted settings, then try again.",
@@ -137,6 +142,13 @@ private fun rememberChecks(): List<Check> {
             Check(Health.canFullScreen(context), "Full-screen alarms",
                 "Not allowed – the alarm cannot show over the lock screen (it still rings).",
                 "Allow") { context.open(Health.fullScreenSettings(context)) },
+            Check(dnd == DndCheck.Result.OK, "Do Not Disturb", doNotDisturbProblem(dnd),
+                if (dnd == DndCheck.Result.NO_ACCESS) "Allow" else "Fix") {
+                // there is no access to give by itself: notification access brings it (DndCheck)
+                context.open(
+                    if (dnd == DndCheck.Result.NO_ACCESS) Health.accessSettings(context) else Health.doNotDisturbSettings(),
+                )
+            },
             Check(!Health.backgroundRestricted(context), "Background activity",
                 "Restricted – Android stops WakeOnNoti in the background. App info → Battery → “Unrestricted”.",
                 "Fix") { context.open(Health.appDetails(context)) },
@@ -157,6 +169,22 @@ private fun listenerProblem(c: Context, s: ListenerDoctor.Status) = buildString 
     s.lastRepair?.let { append(" Last repair: $it.") }
     append(" If Repair does not bring it back, turn notification access for WakeOnNoti off and on again")
     append(if (Health.isSamsung) ", and add it to Samsung's Never sleeping apps (below)." else ".")
+}
+
+private fun doNotDisturbProblem(dnd: DndCheck.Result) = when (dnd) {
+    DndCheck.Result.OK -> ""
+    DndCheck.Result.TOTAL_SILENCE ->
+        "On, total silence – an alarm would make no sound and not vibrate. Turn Do Not Disturb off, " +
+            "or change the schedule, mode or app that switched it on."
+    DndCheck.Result.BLOCKING ->
+        "On without alarms – an alarm would make no sound and not vibrate. Allow “Alarms” in Do Not Disturb " +
+            "(or in the schedule or mode that is on), or turn it off."
+    DndCheck.Result.SET_TO_BLOCK ->
+        "Set to block alarms – while Do Not Disturb is on, an alarm would make no sound and not vibrate. " +
+            "Allow “Alarms” in its settings."
+    DndCheck.Result.NO_ACCESS ->
+        "No access – WakeOnNoti cannot tell whether Do Not Disturb would mute the alarm, nor show its Stop " +
+            "screen over it. Allowing notification access (above) includes this."
 }
 
 /** One line on what the listener is doing - the answer to "is it actually listening?". */

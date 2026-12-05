@@ -85,6 +85,20 @@ object Health {
     fun hibernationRestricted(c: Context) =
         Build.VERSION.SDK_INT >= 30 && !c.packageManager.isAutoRevokeWhitelisted && !hasAccess(c)
 
+    /** What Do Not Disturb would do to an alarm, now and as it is set up ([DndCheck]). */
+    internal fun doNotDisturb(c: Context): DndCheck.Result {
+        val nm = c.getSystemService(NotificationManager::class.java)
+        // throws without Do Not Disturb access
+        val own = runCatching { nm.notificationPolicy.priorityCategories }.getOrNull()
+        // Android 11+ also tells what is in force now; before that only the settings can be read
+        val active = if (Build.VERSION.SDK_INT >= 30) {
+            runCatching { nm.consolidatedNotificationPolicy.priorityCategories }.getOrNull()
+        } else {
+            own
+        }
+        return DndCheck.of(Build.VERSION.SDK_INT, nm.isNotificationPolicyAccessGranted, nm.currentInterruptionFilter, active, own)
+    }
+
     val isSamsung: Boolean get() = Build.MANUFACTURER.equals("samsung", ignoreCase = true)
 
     /**
@@ -153,6 +167,9 @@ object Health {
 
     fun installSettings(c: Context) =
         Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${c.packageName}"))
+
+    /** The Do Not Disturb page: what may interrupt (alarms among it), and the switch to turn it off. */
+    fun doNotDisturbSettings() = Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)
 
     /** Where the toggle lives on this Android version (app info on 12+); app info if it has none. */
     fun hibernationSettings(c: Context): Intent =

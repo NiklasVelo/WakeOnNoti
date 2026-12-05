@@ -180,6 +180,10 @@ fix from inside the app:
 
 - **Notification access** turned off – you get a notification, once each time it is switched off,
   and the status card says so for as long as it is off.
+- **Do Not Disturb** mutes the alarm, sound and vibration, in two cases: *total silence*, and
+  *priority only* with *Alarms* switched off. The status card warns of both, also while Do Not
+  Disturb is off but set to block alarms, with a button to its settings. A schedule or mode with
+  settings of its own is only seen while it is on.
 - **Samsung**: One UI puts apps to sleep that you have not opened for a few days, and a
   sleeping app gets no notifications. *Settings → Battery → Background usage limits →
   Never sleeping apps → add WakeOnNoti*, and set *App info → Battery* to *Unrestricted*.

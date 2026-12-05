@@ -93,7 +93,8 @@ the policy current at the time, these are from memory:
   fix intents, `rebind()`/`nudge()`), `RebindNudge` (dummy component the nudge flips),
   `Watchdog` (15-min job, the one-shot check job after a disconnect, boot receiver, optional
   keep-alive FGS), `CheckHold` (holds a job or a broadcast until the doctor's check is over, with a
-  time limit; no Android, unit-tested), `Notifications`,
+  time limit; no Android, unit-tested), `Notifications`, `DndCheck` (what Do Not Disturb does to an
+  alarm, for the status list; only copied-in Android constants, unit-tested),
   `AutoAiCleanup` (removes what 0.2.9 and older left on the phone, once).
 - `alarm/` - `AlarmService` (mediaPlayback FGS, alarm stream, vibration,
   auto-stop), `AlarmActivity` (full-screen over lock screen).
@@ -263,6 +264,23 @@ Offline: `svc wifi disable` and `svc data disable`.
   sets the precise level with `MediaPlayer.setVolume` (`AlarmSound.gain`: 0.3 dB per %,
   1 % ≈ -30 dB). Verified in `dumpsys media.audio_flinger`: 40 % plays at -18 dB.
   A real alarm stops any editor preview first, or the two restores would fight.
+- **Do Not Disturb: the channel's bypass does not make the alarm audible (AutoAI task #1416).**
+  AlarmService plays and vibrates itself, as `USAGE_ALARM`, and Android mutes that by app-ops in two
+  cases only, `setBypassDnd` or not: total silence, and "priority only" with *Alarms* switched off.
+  The bypass only keeps the notification (the full-screen Stop screen) from being held back.
+  **Notification access includes Do Not Disturb access** (NotificationManagerService's
+  `checkPolicyAccess` counts enabled listeners), so `isNotificationPolicyAccessGranted()` is false only
+  without notification access, and the app does not declare `ACCESS_NOTIFICATION_POLICY` (the system's
+  access list does not even show it): the status entry sends to notification access then. A channel
+  created without the access has no bypass, and the first start creates them before access is given:
+  `onListenerConnected` creates them again. The status (`DndCheck`) therefore asks whether alarms get
+  through, now (`consolidatedNotificationPolicy`, Android 11+) and as the user's settings are
+  (`notificationPolicy`). A schedule or mode with its own policy shows only while it is on.
+  Verified on the emulator (2026-12-05, API 35, debug build, `cmd notification set_dnd`, `dumpsys
+  audio` / `vibrator_manager`): with the bypass set, "priority" and "alarms" played; "none", and
+  "priority" with Alarms off, gave `mutedState:appOps` and `ignored_app_ops`. Fresh install: bypass
+  false before access and, up to 0.4.1, still false after granting it until the next process start;
+  now true at once. The status row showed each state, also switched from the quick settings.
 - **A lost listener is not repaired by `requestRebind()`** (owner's Galaxy A17, 2026-11-03:
   no notifications, Repair did nothing, the rest of the app still worked). Read in AOSP
   `ManagedServices`: `setComponentState` returns early unless the component is snoozed,

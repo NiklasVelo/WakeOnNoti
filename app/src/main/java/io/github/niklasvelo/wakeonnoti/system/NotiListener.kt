@@ -29,6 +29,9 @@ class NotiListener : NotificationListenerService() {
         instance = this
         Health.onConnected()
         ListenerDoctor.onConnected()
+        // access may just have been given: now the alarm channels can override Do Not Disturb
+        runCatching { Notifications.createChannels(this) }
+            .onFailure { Log.w(TAG, "could not update the notification channels", it) }
         val active = try {
             activeNotifications?.mapNotNull { sbn ->
                 if (!counts(sbn)) return@mapNotNull null
