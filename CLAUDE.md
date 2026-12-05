@@ -216,7 +216,22 @@ Offline: `svc wifi disable` and `svc data disable`.
   not the same package again within 30 s (`SilentUpdatePolicy`). Any of these failing just brings the
   prompt back. The permission is granted with the install, so the first update *to* the version that
   declares it still asks. Silently, the app is killed and replaced: `BootReceiver`'s "updated"
-  notification is the way back. Not verified on a device yet.
+  notification is the way back. **A prompt left with Home stays in the installer's task** after its
+  session is abandoned; the next session's prompt with NEW_TASK alone only brought that task to the
+  front (START_TASK_TO_FRONT, `result code=2` in logcat's `ActivityTaskManager: START`), so the new
+  session got no prompt and "Cancel" went to the old one. A session's first prompt therefore also
+  sets CLEAR_TASK (`InstallWatch.Show`).
+  Verified on the emulator (2026-12-05, API 35, a throwaway AVD beside the others, debug builds
+  with `UPDATE_MANIFEST_URL` pointed at a throttled local server, a prompt build without
+  `setRequireUserAction` and a 90 s limit): Home during the download -> no start attempt, the "is
+  available" notification, opening the app put the prompt up; Home on the prompt -> the panel's
+  button brought it back; 90 s later the session was abandoned (its "aborted" ignored) and the
+  update offered again with a log entry; then a new attempt with the old prompt still in the
+  background showed a fresh prompt (`flg=0x10008000`, result 0) and Update installed it; Cancel ->
+  "Update cancelled" + Retry. The real build (0.4.1 with the permission, installed by adb) updated
+  itself to 0.4.2 without any prompt: no CONFIRM_INSTALL start, the app closed, "updated"
+  notification. Not seen: a real phone (One UI), the GONE case (a session vanishing without a
+  result), and the first update from 0.4.1 or older, which has to ask.
 - **Alarm volume = stream at max + player gain.** STREAM_ALARM has only ~7 steps, so a
   rule's own volume raises the stream to max (`StreamOverride`, restored on stop) and
   sets the precise level with `MediaPlayer.setVolume` (`AlarmSound.gain`: 0.3 dB per %,
