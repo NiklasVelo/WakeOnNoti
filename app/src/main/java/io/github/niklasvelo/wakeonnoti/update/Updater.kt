@@ -239,11 +239,21 @@ object Updater {
 
     private fun putUpPrompt(app: Context) {
         val (id, intent) = prompt ?: return
-        if (watch.shown(id, now()) && startPrompt(app, intent)) armTimer(app)
+        val how = watch.shown(id, now()) ?: return
+        if (startPrompt(app, intent, how)) armTimer(app)
     }
 
-    private fun startPrompt(app: Context, intent: Intent): Boolean = try {
-        app.startActivity(Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    /**
+     * The installer's prompt for this session is started in the installer's own task. With
+     * NEW_TASK alone, a task still holding the prompt of an earlier session (left with Home, its
+     * session abandoned since) only came to the front (START_TASK_TO_FRONT: the same intent, its
+     * extras do not count); the new session got no prompt, and "Cancel" there went to the old one.
+     * Seen on the emulator, API 35. So a session's first prompt clears that task.
+     */
+    private fun startPrompt(app: Context, intent: Intent, how: InstallWatch.Show): Boolean = try {
+        var flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        if (how == InstallWatch.Show.FIRST) flags = flags or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        app.startActivity(Intent(intent).addFlags(flags))
         true
     } catch (e: Exception) {
         // no installer app to confirm in: nothing the user could do would finish this one
@@ -317,7 +327,7 @@ object Updater {
                 Log.w(TAG, "session $sessionId asks for the user without a prompt")
             } else {
                 prompt = sessionId to confirm
-                if (canShow) startPrompt(app, confirm)
+                if (canShow) startPrompt(app, confirm, InstallWatch.Show.FIRST)
                 // its tap opens the app, which puts the prompt up
                 else if (release != null) Notifications.updateAvailable(app, release.version)
             }

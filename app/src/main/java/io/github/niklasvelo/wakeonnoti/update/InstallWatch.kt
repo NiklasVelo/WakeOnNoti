@@ -74,12 +74,28 @@ internal class InstallWatch(private val limitMs: Long = LIMIT_MS) {
         return true
     }
 
-    /** The prompt of [sessionId] was put on screen again: the wait starts anew. False: not the attempt. */
+    /**
+     * The prompt of [sessionId] goes on screen (again): the wait starts anew. Null: not the
+     * attempt, or Android has not asked.
+     */
     @Synchronized
-    fun shown(sessionId: Int, now: Long): Boolean {
-        val a = attempt?.takeIf { it.sessionId == sessionId && it.asked } ?: return false
+    fun shown(sessionId: Int, now: Long): Show? {
+        val a = attempt?.takeIf { it.sessionId == sessionId && it.asked } ?: return null
         attempt = a.copy(shown = true, since = now)
-        return true
+        return if (a.shown) Show.AGAIN else Show.FIRST
+    }
+
+    /** How the prompt goes up. */
+    enum class Show {
+        /**
+         * The session's prompt has not been on screen yet. A prompt of an earlier session may
+         * still wait in the installer's task (left with Home, its session abandoned since): it is
+         * to be replaced, not brought to the front.
+         */
+        FIRST,
+
+        /** It was on screen: its task is brought to the front again. */
+        AGAIN,
     }
 
     /** The app came on screen; [sessionAlive]: Android still has the attempt's session. */

@@ -1,6 +1,7 @@
 package io.github.niklasvelo.wakeonnoti.update
 
 import io.github.niklasvelo.wakeonnoti.update.InstallWatch.OnOpen
+import io.github.niklasvelo.wakeonnoti.update.InstallWatch.Show
 import io.github.niklasvelo.wakeonnoti.update.InstallWatch.Whose
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,7 +29,7 @@ class InstallWatchTest {
         assertNull(watch.expire(t0 + 99 * limit))
         assertNull(watch.giveUp())
         assertFalse(watch.asked(7, shown = false, now = t0))
-        assertFalse(watch.shown(7, t0))
+        assertNull(watch.shown(7, t0))
         assertEquals(Whose.OTHER, watch.ended(7))
     }
 
@@ -111,8 +112,9 @@ class InstallWatchTest {
         watch.started(7, t0)
         assertTrue(watch.asked(7, shown = false, now = t0 + 1_000))
         assertEquals(OnOpen.SHOW_PROMPT, watch.onOpen(sessionAlive = true, now = t0 + 2_000))
-        // the updater puts it up and says so; the next opening leaves it
-        assertTrue(watch.shown(7, t0 + 2_000))
+        // the updater puts it up and says so: its first time, so it replaces a stale prompt;
+        // the next opening leaves it
+        assertEquals(Show.FIRST, watch.shown(7, t0 + 2_000))
         assertEquals(OnOpen.WAIT, watch.onOpen(sessionAlive = true, now = t0 + 3_000))
     }
 
@@ -121,6 +123,21 @@ class InstallWatchTest {
         watch.started(7, t0)
         assertTrue(watch.asked(7, shown = true, now = t0 + 1_000))
         assertEquals(OnOpen.WAIT, watch.onOpen(sessionAlive = true, now = t0 + 2_000))
+    }
+
+    @Test
+    fun `a prompt is first only once per session, and again for a new one`() {
+        watch.started(7, t0)
+        watch.asked(7, shown = true, now = t0 + 1)
+        // went up at once when Android asked: from the app it is brought to the front again
+        assertEquals(Show.AGAIN, watch.shown(7, t0 + 2))
+        assertEquals(Show.AGAIN, watch.shown(7, t0 + 3))
+
+        watch.ended(7)
+        watch.started(8, t0 + 10)
+        watch.asked(8, shown = false, now = t0 + 11)
+        assertEquals(Show.FIRST, watch.shown(8, t0 + 12))
+        assertEquals(Show.AGAIN, watch.shown(8, t0 + 13))
     }
 
     @Test
@@ -139,7 +156,7 @@ class InstallWatchTest {
         assertNull(watch.expire(t0 + limit))
 
         // put up again from the app at minute 9
-        assertTrue(watch.shown(7, t0 + 9 * 60_000))
+        assertEquals(Show.AGAIN, watch.shown(7, t0 + 9 * 60_000))
         assertEquals(t0 + 9 * 60_000 + limit, watch.dueAt())
         assertNull(watch.expire(t0 + 60_000 + limit))
         assertEquals(OnOpen.WAIT, watch.onOpen(sessionAlive = true, now = t0 + 9 * 60_000 + limit - 1))
@@ -156,9 +173,9 @@ class InstallWatchTest {
     @Test
     fun `the prompt is put up only for the attempt, and only once Android asked`() {
         watch.started(7, t0)
-        assertFalse("Android has not asked yet", watch.shown(7, t0 + 1))
+        assertNull("Android has not asked yet", watch.shown(7, t0 + 1))
         assertFalse("another session", watch.asked(8, shown = true, now = t0 + 1))
-        assertFalse("another session", watch.shown(8, t0 + 1))
+        assertNull("another session", watch.shown(8, t0 + 1))
         val a = watch.attempt!!
         assertFalse(a.asked)
         assertEquals(t0, a.since)
