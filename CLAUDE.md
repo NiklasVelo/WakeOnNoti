@@ -34,11 +34,11 @@ Then it bumps `VERSION`, builds + verifies the signed APK, commits
 (`BuildConfig.UPDATE_MANIFEST_URL`, raw.githubusercontent.com, ~5 min CDN cache that
 ignores query strings - a fresh release can take that long to be offered).
 
-Why GitHub and not UmAi's hub (hub.umaai.eu): the hub only answers clients holding
-the UmAi friend token, and anything baked into this public APK is public; the hub is
-also hard-wired to UmAi's file names and android channel. The client parses the same
-manifest shape (version/file/sha256/size/notes, plus `url`), so moving to a public
-hub channel later is a one-line change of UPDATE_MANIFEST_URL.
+Why GitHub and not UmAi's hub (`hub.example.com` stands for its address): the hub only
+answers clients holding the UmAi friend token, and anything baked into this public APK is
+public; the hub is also hard-wired to UmAi's file names and android channel. The client
+parses the same manifest shape (version/file/sha256/size/notes, plus `url`), so moving
+to a public hub channel later is a one-line change of UPDATE_MANIFEST_URL.
 
 **Signing key**: `%APPDATA%\Secrets\WakeOnNoti\.env` + `wakeonnoti-release.jks`
 (never in the repo). Losing it means no installed copy can ever update in place
@@ -195,8 +195,8 @@ Offline: `svc wifi disable` and `svc data disable`.
   does. On the owner's phone (IPv6-only mobile data) the update check worked and the
   download failed with "Unable to resolve host github.com". Downloads therefore come from a
   commit-pinned raw URL first, with the release asset as fallback (`urls` in version.json).
-  ai.umaai.eu has no AAAA record either - a webhook to it can fail on that network the
-  same way until the VPS gets one.
+  AutoAI's server (`server.example.com` stands for its address) has no AAAA record either -
+  a webhook to it can fail on that network the same way until the VPS gets one.
 - **The update's "Installing" could hang for good (AutoAI task #1411).** Android sends
   STATUS_PENDING_USER_ACTION with `setPendingIntentBackgroundActivityLaunchAllowed(false)` (AOSP 15
   `PackageInstallerSession.sendOnUserActionRequired`), so `InstallReceiver` can put the prompt up only

@@ -24,7 +24,7 @@ class AutoAiLeftoversTest {
 
     /** The way a webhook reaches AutoAI's server after the switch. It stays, as it is. */
     private val notifyWebhook = RuleAction.Webhook(
-        url = "https://ai.umaai.eu/api/notify",
+        url = "https://server.example.com/api/notify",
         headers = "X-AutoAI-Token: $notifyToken\nX-AutoAI-Name: WakeOnNoti",
         body = """{"rule": "{rule}", "app": "{app}", "package": "{package}", "title": "{title}", "text": "{text}", "time": "{time}", "ask": "ping me"}""",
     )
