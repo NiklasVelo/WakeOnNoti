@@ -218,6 +218,12 @@ device has polled once. Nothing touches the live instance, its memory or the rea
   after a process death the hashes of what fired or was given up (`handledRecently`: key + content,
   forgotten on a removal seen live, so a re-alert after a dismissal still fires) and the rules' last
   firings (`rulesFiredAt`: cooldowns now hold across a restart).
+  Verified on the emulator (2026-12-05, API 35, debug build, a keyword rule with an alarm): listener
+  dropped (`drop_listener`) with the process alive, and the process killed (`run-as <pkg> kill -9`,
+  the system restarted it within 2 s): what was posted in the gap fired once on the reconnect, an
+  unchanged re-post of one that had fired did not. Too old: `drop_listener`, kill, post, clock 31
+  min ahead (`settings put global auto_time 0`, `adb root`, `date -u MMDDhhmmYYYY.ss`, `adb unroot`),
+  then open the app: nothing fired, one ERROR. An update (`install -r`) caught up nothing.
 - **Compose text needs a Surface.** AlarmActivity drew a bare Column with a
   background, and all text came out black on black (LocalContentColor default).
 - **No BOM in JSON or .env.** Windows PowerShell 5.1 `Set-Content -Encoding utf8`
