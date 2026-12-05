@@ -108,14 +108,13 @@ class DedupeTest {
     }
 
     /*
-     * The next two pin down what the code does today, found while writing these tests (task #1409):
-     * the 30-second memory is meant for copies under another key, but it also holds the key's own
-     * earlier words. forget() says the next post under a dismissed key is news; within 30 seconds of
-     * the first it is not. Whoever changes that: change these with it.
+     * Intended: the 30-second memory goes by the words alone, so it holds a key's own earlier ones
+     * too, not only copies under another key. A notification dismissed and back at once, or changed
+     * and changed back, is no news (found in task #1409; Niklas, task #1430: it stays that way).
      */
 
     @Test
-    fun `today, within 30 seconds a dismissal does not make the same words news`() {
+    fun `within 30 seconds a dismissal does not make the same words news`() {
         val d = Dedupe()
         assertTrue(d.isNew(noti()))
         d.forget("a")
@@ -123,7 +122,7 @@ class DedupeTest {
     }
 
     @Test
-    fun `today, within 30 seconds a key going back to its earlier words is no news`() {
+    fun `within 30 seconds a key going back to its earlier words is no news`() {
         val d = Dedupe()
         assertTrue(d.isNew(noti(text = "door open")))
         assertTrue(d.isNew(noti(text = "door closed", at = t0 + 5 * sec)))

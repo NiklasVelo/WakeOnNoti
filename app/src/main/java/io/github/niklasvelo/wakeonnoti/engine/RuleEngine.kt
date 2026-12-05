@@ -60,7 +60,10 @@ object RuleEngine {
         }
     }
 
-    /** Dismissed or cancelled: the next post under this key is news even if it reads the same (a re-alert). */
+    /**
+     * Dismissed or cancelled: what is remembered under this key goes, so the same words can be news
+     * again (a re-alert) - not within [Dedupe]'s window, though, except for a call.
+     */
     fun forget(key: String) {
         dedupe.forget(key)
         calls.forget(key)

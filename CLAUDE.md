@@ -184,7 +184,12 @@ Offline: `svc wifi disable` and `svc data disable`.
 - **Dedupe must not use the notification's `when`.** `cmd notification post`
   (and many apps) refresh it on every in-place update, so an identical re-post
   rang again. Identity is key + title + text (+ newest message time for chats);
-  `onNotificationRemoved` forgets the key so a re-alert after dismissal fires.
+  `onNotificationRemoved` forgets the key so a re-alert after dismissal fires - but not within
+  30 s of the post that was news: for that long the same words (of the same app) are no news under
+  any key, the dismissed one included, so a notification swiped away and back at once stays quiet,
+  and so does a key going from text A to B and back to A. What was held back that way is known
+  under its key, so its unchanged updates stay quiet after the 30 s too. Calls are not affected.
+  Intended (Niklas, AutoAI task #1430: it stays that way); `DedupeTest` pins it.
 - **Play Protect hard-blocks browser/file-manager installs of this app** ("kann Zugriff
   auf sensible Daten anfordern ... Identitätsdiebstahl und Finanzbetrug", 2026-10-29).
   That is *enhanced fraud protection*: permission-based (notification listener, SMS,
