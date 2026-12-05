@@ -80,14 +80,22 @@ object Updater {
         val manifestUrl = BuildConfig.UPDATE_MANIFEST_URL + if (fresh) "?t=${System.currentTimeMillis()}" else ""
         val r = Http.request(manifestUrl)
         if (r.code != 200) throw IOException("update server answered HTTP ${r.code}")
-        val o = JSONObject(r.body)
+        return parseManifest(r.body, BuildConfig.UPDATE_MANIFEST_URL)
+    }
+
+    /**
+     * The release the manifest [body] describes; throws if it is none. A manifest without any
+     * address means its "file" next to [manifestUrl].
+     */
+    internal fun parseManifest(body: String, manifestUrl: String): Release {
+        val o = JSONObject(body)
         // "urls" lists mirrors, raw.githubusercontent.com first: github.com and its release
         // downloads have no IPv6 address, so on IPv6-only mobile data they do not even resolve
         val urls = LinkedHashSet<String>()
         o.optJSONArray("urls")?.let { arr -> (0 until arr.length()).forEach { urls += arr.optString(it) } }
         urls += o.optString("url")
         urls.remove("")
-        if (urls.isEmpty()) urls += URL(URL(BuildConfig.UPDATE_MANIFEST_URL), o.optString("file")).toString()
+        if (urls.isEmpty()) urls += URL(URL(manifestUrl), o.optString("file")).toString()
         return Release(
             version = o.getString("version"),
             urls = urls.toList(),

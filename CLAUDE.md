@@ -82,6 +82,7 @@ the policy current at the time, these are from memory:
   per call, ringing -> answered; no Android, unit-tested), `Dedupe` (is it news: key + content, the
   30 s window across keys; no Android), `CatchUp` (what came while the listener was disconnected: the
   stamp, the 30-minute limit, what fired, the cooldowns, kept in the prefs; no Android, unit-tested),
+  `RuleVerdict` (whether a rule fires, and why not; the cooldown; no Android, unit-tested),
   `RuleEngine` (dispatch, the catch-up on a reconnect, stops an alarm when its call is answered, logs a
   call's details and every rule's verdict).
 - `system/` - `NotiListener` (the NotificationListenerService; `isLive()` is the real

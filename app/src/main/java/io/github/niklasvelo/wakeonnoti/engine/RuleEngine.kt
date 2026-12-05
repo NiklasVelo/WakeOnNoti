@@ -88,21 +88,12 @@ object RuleEngine {
         }
     }
 
-    /** Null when [rule] fires for [e], else why not. */
-    private fun verdict(rule: Rule, e: NotiEvent): String? {
-        if (!rule.enabled) return "off"
-        Matcher.whyNot(rule, e)?.let { return it }
-        if (calls.firedBefore(rule.id, e)) return "fired for this call already"
-        if (coolingDown(rule, e.time)) return "cooldown"
-        return null
-    }
-
-    /** From [CatchUp], so a cooldown holds across a restart of the process. */
-    private fun coolingDown(rule: Rule, now: Long): Boolean {
-        if (rule.cooldownSec <= 0) return false
-        val last = catchUp.lastFired(rule.id) ?: return false
-        return now - last < rule.cooldownSec * 1000L
-    }
+    /**
+     * Null when [rule] fires for [e], else why not ([RuleVerdict]). The last firing comes from
+     * [CatchUp], so a cooldown holds across a restart of the process.
+     */
+    private fun verdict(rule: Rule, e: NotiEvent): String? =
+        RuleVerdict.whyNot(rule, e, calls) { catchUp.lastFired(it) }
 
     /**
      * [e] came while the listener was disconnected and is too old to fire: the log says which rules

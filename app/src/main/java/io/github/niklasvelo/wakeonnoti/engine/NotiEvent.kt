@@ -128,39 +128,38 @@ data class NotiEvent(
             val ex = n.extras
             fun cs(key: String) = ex.getCharSequence(key)?.toString()?.trim().orEmpty()
 
-            var stamp = 0L
-            val titles = mutableListOf<String>()
-            if (Build.VERSION.SDK_INT >= 28) titles += cs(Notification.EXTRA_CONVERSATION_TITLE)
-            titles += cs(Notification.EXTRA_TITLE)
-            titles += cs(Notification.EXTRA_TITLE_BIG)
-            val texts = mutableListOf(
-                cs(Notification.EXTRA_TEXT),
-                cs(Notification.EXTRA_BIG_TEXT),
-                cs(Notification.EXTRA_SUB_TEXT),
-                cs(Notification.EXTRA_SUMMARY_TEXT),
-                cs(Notification.EXTRA_INFO_TEXT),
-            )
-
             // MessagingStyle (WhatsApp, Signal, Telegram, SMS): the newest message is
             // what just arrived. Older lines stay out on purpose - otherwise a keyword
             // in an old message re-fires the rule on every new, unrelated message.
             @Suppress("DEPRECATION")
             val messages = ex.getParcelableArray(Notification.EXTRA_MESSAGES)
             val newest = messages?.lastOrNull() as? Bundle
-            newest?.let { m ->
-                m.getCharSequence("text")?.toString()?.trim()?.let { texts.add(0, it) }
-                sender(m)?.let { titles += it }
-                m.getLong("time").takeIf { it > 0 }?.let { stamp = it }
-            }
-            ex.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.lastOrNull()?.let { texts += it.toString().trim() }
-            if (texts.all { it.isEmpty() }) n.tickerText?.let { texts += it.toString().trim() }
+            val title = titleOf(
+                conversation = if (Build.VERSION.SDK_INT >= 28) cs(Notification.EXTRA_CONVERSATION_TITLE) else "",
+                title = cs(Notification.EXTRA_TITLE),
+                bigTitle = cs(Notification.EXTRA_TITLE_BIG),
+                sender = newest?.let { sender(it) },
+            )
+            val text = textOf(
+                message = newest?.getCharSequence("text"),
+                extras = listOf(
+                    cs(Notification.EXTRA_TEXT),
+                    cs(Notification.EXTRA_BIG_TEXT),
+                    cs(Notification.EXTRA_SUB_TEXT),
+                    cs(Notification.EXTRA_SUMMARY_TEXT),
+                    cs(Notification.EXTRA_INFO_TEXT),
+                ),
+                lines = ex.getCharSequenceArray(Notification.EXTRA_TEXT_LINES),
+                ticker = n.tickerText,
+            )
+            val stamp = newest?.getLong("time")?.takeIf { it > 0 } ?: 0L
             val callType = if (Build.VERSION.SDK_INT >= 31) runCatching { ex.getInt(EXTRA_CALL_TYPE, 0) }.getOrDefault(0) else 0
 
             return NotiEvent(
                 pkg = sbn.packageName,
                 appName = Apps.label(context, sbn.packageName),
-                title = join(titles, " · "),
-                text = join(texts, "\n"),
+                title = title,
+                text = text,
                 key = sbn.key,
                 stamp = stamp,
                 ongoing = sbn.isOngoing,
@@ -240,6 +239,32 @@ data class NotiEvent(
                 m.getParcelable<Person>("sender_person")?.name?.let { return it.toString() }
             }
             return null
+        }
+
+        /**
+         * The title, from what [from] reads off a notification (trimmed there, but for [sender]):
+         * a chat's name, the title, its long form, a chat's newest sender.
+         */
+        internal fun titleOf(conversation: String, title: String, bigTitle: String, sender: String?): String =
+            join(listOfNotNull(conversation, title, bigTitle, sender), " · ")
+
+        /**
+         * The text, likewise: a chat's newest [message] first, then [extras] (text, big text, sub
+         * text, summary, info; trimmed already), then the last of an inbox's [lines]. The [ticker]
+         * counts only when all of that says nothing.
+         */
+        internal fun textOf(
+            message: CharSequence?,
+            extras: List<String>,
+            lines: Array<out CharSequence?>?,
+            ticker: CharSequence?,
+        ): String {
+            val texts = mutableListOf<String>()
+            message?.let { texts += it.toString().trim() }
+            texts += extras
+            lines?.lastOrNull()?.let { texts += it.toString().trim() }
+            if (texts.all { it.isEmpty() }) ticker?.let { texts += it.toString().trim() }
+            return join(texts, "\n")
         }
 
         /** Drops blanks, repeats, and parts contained in a longer part (BIG_TEXT usually repeats TEXT). */
