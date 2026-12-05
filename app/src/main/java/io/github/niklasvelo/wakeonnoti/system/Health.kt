@@ -103,6 +103,10 @@ object Health {
 
     val isSamsung: Boolean get() = Build.MANUFACTURER.equals("samsung", ignoreCase = true)
 
+    /** Makers said to stop background apps by rules of their own, autostart among them. Redmi and POCO report Xiaomi. */
+    private val AUTOSTART_MAKERS = setOf("xiaomi", "huawei", "honor", "oneplus", "oppo", "realme", "vivo")
+    val isAutostartMaker: Boolean get() = Build.MANUFACTURER.lowercase() in AUTOSTART_MAKERS
+
     /**
      * Makes Android bind the listener afresh. Blocking (~1 s).
      *

@@ -84,7 +84,7 @@ with an **Install update** button, and your rules and settings are kept.
 
 For chat apps only the *newest* message is matched, and a notification that is merely
 updated in place (same content) does not fire again – so one "wake up" rings once, not on
-every later message in the same chat.
+every later message in the same chat. More on repeats under [Limits](#limits).
 
 ### Contacts: what matches, and what does not
 
@@ -126,6 +126,31 @@ call yet; it counts as answered or outgoing once the phone is in a call (read fr
 mode, no permission needed), or shows a call timer. Only a ringing call fires a contact or
 number. Every call notification writes its details to the log – open it after a test call to see
 why a rule fired or did not.
+
+## Limits
+
+- **The same words within 30 seconds** – one app saying the same thing (title and text) is news at
+  most once in 30 seconds, whichever notification carries it. So a notification you swipe away that
+  comes straight back stays quiet; once the 30 seconds are over it counts as new again. It does not
+  fire by itself then: the app has to post it again. The same goes for a text that changes and
+  changes back. A second, identical notification that appears within the 30 seconds while the first
+  is still showing (a phone and a watch copy) stays quiet as long as it does not change. A repeat
+  held back this way is not in the log either. In a chat, the same words sent again are a new
+  message, and calls are left out of all this.
+- **Cooldown and restarts** – a rule's cooldown still holds after Android restarted the app, after
+  an update and after a reboot (versions up to 0.4.1 forgot it). The 30 seconds above are not kept
+  across a restart of the app.
+- **The log** holds the newest 200 entries, each with at most 2000 characters of text. To spare the
+  storage, entries that only say a notification came are saved in batches, at most once a minute
+  while they keep coming; fired rules, errors and other entries within a few seconds. The log screen
+  always shows all of them. But if the app is killed outright (*Force stop*, `adb install`, Android
+  short of memory), the *Notification* entries of up to the last minute can be missing afterwards,
+  other entries those of the last few seconds.
+- **While the listener is disconnected** nothing fires. Afterwards only what is still showing and at
+  most 30 minutes old is caught up ([more](#if-alarms-dont-fire)).
+- **Hidden content** – Android 15 and later can replace what a notification says with "Sensitive
+  notification content hidden", for what it takes to be a one-time code. Keywords cannot match such
+  a notification, and two of them look alike to the 30 seconds above.
 
 ## Installing
 
@@ -171,9 +196,10 @@ is deleted and the app says why.
 ### If alarms don't fire
 
 Open the **Log** (list icon). No *Notification* entry means Android never delivered it to
-WakeOnNoti: use *Settings → Repair notification listener*, check battery optimization, and
-consider turning on the **keep-alive service** (a silent permanent notification that stops
-Android from killing the app). While it is switched on, the status list says whether it really
+WakeOnNoti (unless it was a [repeat](#limits), or logging notifications is off): use
+*Settings → Repair notification listener*, check battery optimization, and consider turning on
+the **keep-alive service** (a silent permanent notification that stops Android from killing the
+app). While it is switched on, the status list says whether it really
 runs. If it does not, the line has a **Start** button and says why, where Android gave a reason:
 it refused the start, or quietly ignored it (as it does for apps whose battery use is
 restricted). A refused or ignored start is in the log too. A *Notification* entry without a
@@ -200,6 +226,12 @@ fix from inside the app:
 - **Samsung**: One UI puts apps to sleep that you have not opened for a few days, and a
   sleeping app gets no notifications. *Settings → Battery → Background usage limits →
   Never sleeping apps → add WakeOnNoti*, and set *App info → Battery* to *Unrestricted*.
+- **Xiaomi (also Redmi and POCO), Huawei, Honor, OnePlus, Oppo, realme, vivo**: these can stop
+  background apps by rules of their own. Allow *Autostart* (also called *Auto-launch* or *App
+  launch*) and unrestricted battery use for WakeOnNoti, in *App info* or the phone's security app,
+  and check that notification access stays on. Names and places differ by maker and Android
+  version. On these phones the app shows this hint under *Settings → Status*, and on the home screen
+  while the listener is disconnected.
 - **Pausing unused apps** (App info: *Pause app activity if unused* / *Manage app if unused*) –
   nothing to do while notification access is on: Android exempts WakeOnNoti by itself, which
   is why the switch is greyed out or, on Samsung, missing. The app only warns without access.

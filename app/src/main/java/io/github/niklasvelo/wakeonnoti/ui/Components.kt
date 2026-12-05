@@ -209,29 +209,47 @@ private fun ListenerStatusText(s: ListenerDoctor.Status, modifier: Modifier = Mo
 }
 
 /**
- * One UI puts apps to sleep that were not opened for a few days ("Put unused apps to
- * sleep"), and a sleeping app's listener is unbound. Nothing tells an app whether it is
- * on the Never-sleeping list, so this is advice, not a check.
+ * What this phone's maker needs beyond the checks, if anything. Nothing tells an app whether it
+ * is done (on One UI's Never-sleeping list, allowed to autostart), so this is advice, not a check.
  */
 @Composable
-private fun SamsungTip(onError: Boolean) {
+private fun MakerTip(onError: Boolean) {
     val context = LocalContext.current
+    when {
+        // One UI puts apps to sleep that were not opened for a few days ("Put unused apps to
+        // sleep"), and a sleeping app's listener is unbound
+        Health.isSamsung -> Tip(
+            "Samsung: keep WakeOnNoti awake",
+            "Settings → Battery → Background usage limits → Never sleeping apps → add WakeOnNoti. " +
+                "Otherwise One UI puts it to sleep after a few days without being opened, and the listener stops.",
+            onError,
+        ) { context.open(Health.samsungBatterySettings(context)) }
+        // where the autostart switch is differs too much to open it: app info is the common start
+        Health.isAutostartMaker -> Tip(
+            "Keep WakeOnNoti awake on this phone",
+            "Allow Autostart (or Auto-launch / App launch) and unrestricted battery use for WakeOnNoti, in " +
+                "App info or the phone's security app, and check that notification access stays on. Names differ " +
+                "by maker. Otherwise the phone may stop the listener.",
+            onError,
+        ) { context.open(Health.appDetails(context)) }
+    }
+}
+
+@Composable
+private fun Tip(title: String, detail: String, onError: Boolean, onOpen: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Filled.Info, null, modifier = Modifier.size(20.dp),
             tint = if (onError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.primary)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text("Samsung: keep WakeOnNoti awake", style = MaterialTheme.typography.bodyLarge)
-            Text(
-                "Settings → Battery → Background usage limits → Never sleeping apps → add WakeOnNoti. " +
-                    "Otherwise One UI puts it to sleep after a few days without being opened, and the listener stops.",
-                style = MaterialTheme.typography.bodySmall,
-            )
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(detail, style = MaterialTheme.typography.bodySmall)
         }
         Spacer(Modifier.width(8.dp))
-        OutlinedButton(onClick = { context.open(Health.samsungBatterySettings(context)) }) { Text("Open") }
+        OutlinedButton(onClick = onOpen) { Text("Open") }
     }
 }
+
 fun Context.open(intent: Intent) {
     runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         .onFailure { runCatching { startActivity(Health.appDetails(this).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
@@ -255,7 +273,7 @@ fun ProblemsCard() {
             Text("Alarms may not fire", style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onErrorContainer)
             problems.forEach { CheckRow(it, onError = true) }
-            if (Health.isSamsung && doctor.state == ListenerDoctor.State.DISCONNECTED) SamsungTip(onError = true)
+            if (doctor.state == ListenerDoctor.State.DISCONNECTED) MakerTip(onError = true)
         }
     }
 }
@@ -265,7 +283,7 @@ fun ProblemsCard() {
 fun StatusList() {
     val doctor by ListenerDoctor.status.collectAsState()
     rememberChecks().forEach { CheckRow(it, onError = false) }
-    if (Health.isSamsung) SamsungTip(onError = false)
+    MakerTip(onError = false)
     ListenerStatusText(doctor, Modifier.padding(top = 8.dp))
     doctor.lastRepair?.let {
         Text("Last repair: $it", style = MaterialTheme.typography.bodySmall,

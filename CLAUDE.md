@@ -105,10 +105,13 @@ the policy current at the time, these are from memory:
   Android, unit-tested), `CheckHold` (holds a job or a broadcast until the doctor's check is over, with a
   time limit; no Android, unit-tested), `Notifications`, `DndCheck` (what Do Not Disturb does to an
   alarm, for the status list; only copied-in Android constants, unit-tested),
-  `AutoAiCleanup` (removes what 0.2.9 and older left on the phone, once).
+  `AutoAiCleanup` (removes what 0.2.9 and older left on the phone, once), `Apps` (an app's name and
+  icon, the apps the picker lists).
 - `alarm/` - `AlarmService` (mediaPlayback FGS, alarm stream, vibration,
   auto-stop), `AlarmStart` (an alarm's start: Android refusing the FGS, the wake lock's length;
-  no Android, unit-tested), `AlarmActivity` (full-screen over lock screen).
+  no Android, unit-tested), `AlarmActivity` (full-screen over lock screen), `Sound.kt` (`AlarmSound`:
+  the looping player on the alarm stream and its gain; `StreamOverride`: that stream at max and back;
+  `SoundPreview`: the editor's preview).
 - `actions/` - `Http`, `Webhook` (fills a rule's webhook into a `PendingCall`), `StrictJson` (whether a
   body template is JSON; no Android, unit-tested. Not org.json: it reads unquoted words and ignores
   what follows the first value), `Outbox` (the queue's rules: `PendingCall`, `Wait`, `Attempt`, `Delivery`
