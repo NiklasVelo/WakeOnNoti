@@ -205,23 +205,21 @@ fun RuleEditor(initial: Rule, isNew: Boolean, onClose: () -> Unit) {
                 label = { Text(if (rule.mode == MatchMode.REGEX) "Patterns, one per line" else "Words or phrases, one per line") },
                 isError = badPattern != null,
                 supportingText = {
-                    Text(
-                        when {
-                            badPattern != null -> "Not a valid pattern: $badPattern"
-                            words.isEmpty() && rule.contacts.isNotEmpty() ->
-                                "Empty: every $notification from the chosen contacts fires this rule."
-                            words.isEmpty() && rule.apps.isEmpty() -> "Empty and no app chosen: EVERY $notification fires this rule."
-                            words.isEmpty() -> "Empty: every $notification from the chosen apps fires this rule."
-                            else -> "Title and text are searched; for chats, only the newest message."
-                        }
-                    )
+                    val about = when {
+                        badPattern != null -> "Not a valid pattern: $badPattern"
+                        words.isEmpty() && rule.contacts.isNotEmpty() ->
+                            "Empty: every $notification from the chosen contacts fires this rule."
+                        words.isEmpty() && rule.apps.isEmpty() -> "Empty and no app chosen: EVERY $notification fires this rule."
+                        words.isEmpty() -> "Empty: every $notification from the chosen apps fires this rule."
+                        else -> "Title and text are searched; for chats, only the newest message."
+                    }
+                    Text(listOfNotNull(about, Matcher.anchorNote(rule)).joinToString("\n"))
                 },
                 minLines = 2, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             )
             CheckRow("Case sensitive", rule.caseSensitive) { rule = rule.copy(caseSensitive = it) }
-            if (rule.mode != MatchMode.REGEX) {
-                CheckRow("Whole words only (“wake” does not match “awake”)", rule.wholeWord) { rule = rule.copy(wholeWord = it) }
-            }
+            // in every mode: it holds for the “But not” words below also when the words above are patterns
+            CheckRow(Matcher.wholeWordLabel(rule.mode), rule.wholeWord) { rule = rule.copy(wholeWord = it) }
             OutlinedTextField(
                 excludesText, { excludesText = it },
                 label = { Text("But not if it contains (optional)") },

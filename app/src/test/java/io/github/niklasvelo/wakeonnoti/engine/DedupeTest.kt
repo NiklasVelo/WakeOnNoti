@@ -229,6 +229,20 @@ class DedupeTest {
         assertFalse(d.isNew(noti("watch", at = t0 + 90 * sec)))
     }
 
+    @Test
+    fun `the 30 seconds are measured by the clock since boot, whatever the wall clock was set to`() {
+        val d = Dedupe()
+        fun posted(wall: Long, up: Long, key: String = "a") = noti(key, at = wall).copy(elapsed = up)
+        assertTrue(d.isNew(posted(t0, 100 * sec)))
+        d.forget("a")
+        // set back an hour in between: by the wall clock the 30 seconds would only end in an hour
+        val back = t0 - 3600 * sec
+        assertFalse(d.isNew(posted(back, 130 * sec)))
+        assertTrue(d.isNew(posted(back + 1, 130 * sec + 1)))
+        // nor does a clock set forward cut them short, under another key either
+        assertFalse(d.isNew(posted(t0 + 3600 * sec, 131 * sec, key = "b")))
+    }
+
     // ------------------------------------------------------------------ seed --
 
     @Test

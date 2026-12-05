@@ -24,6 +24,7 @@ data class Rule(
     val keywords: List<String> = emptyList(),
     val excludes: List<String> = emptyList(),
     val caseSensitive: Boolean = false,
+    /** Holds for plain words: [keywords] unless they are patterns, and [excludes] in every mode. */
     val wholeWord: Boolean = false,
     /** Ongoing notifications (music players, navigation, timers) and those of a foreground
      *  service never fire this rule. */

@@ -230,6 +230,36 @@ class MatcherWordsTest {
         assertFalse(fits(patterns("Anna$"), "wake up", title = "Anna"))
         // unless the pattern asks for lines itself
         assertTrue(fits(patterns("(?m)^wake"), "wake up", title = "Anna"))
+        assertTrue(fits(patterns("(?m)Anna$"), "wake up", title = "Anna"))
+    }
+
+    @Test
+    fun `the editor says what the anchors mean, where title and text are one and nowhere else`() {
+        for (mode in MatchMode.entries) {
+            for (field in MatchField.entries) {
+                val note = Matcher.anchorNote(Rule(mode = mode, field = field))
+                assertEquals("$mode $field", mode == MatchMode.REGEX && field == MatchField.ANYWHERE, note != null)
+            }
+        }
+        // what it says is what the test above holds the matcher to
+        val note = Matcher.anchorNote(Rule(mode = MatchMode.REGEX))!!
+        for (said in listOf("^ is the start of the title", "$ the end of the text", "(?m)")) {
+            assertTrue(said, note.contains(said))
+        }
+    }
+
+    @Test
+    fun `next to patterns whole words holds for the cancelling words, and the editor says so`() {
+        val loose = patterns("wake").copy(excludes = listOf("test"))
+        assertDoesNotFit(loose, "wake, the latest")
+        val strict = loose.copy(wholeWord = true)
+        assertFits(strict, "wake, the latest", "awake, the latest")  // the pattern itself stays loose
+        assertDoesNotFit(strict, "wake, a test")
+
+        assertTrue(Matcher.wholeWordLabel(MatchMode.REGEX).startsWith("Whole words only for “But not”"))
+        for (mode in listOf(MatchMode.ANY, MatchMode.ALL)) {
+            assertTrue("$mode", Matcher.wholeWordLabel(mode).startsWith("Whole words only ("))
+        }
     }
 
     // --------------------------------------------------------- order of checks --

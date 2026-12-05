@@ -64,7 +64,9 @@ object Webhook {
             "time" to SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).format(Date(e.time)),
         )
         val method = a.method.uppercase().takeIf { it in METHODS } ?: "POST"
-        val url = fill(a.url.trim(), vars) { URLEncoder.encode(it, "UTF-8") }
+        // a space as %20, not URLEncoder's "+": that means a space in a query only, in a path it is a
+        // plus. A "+" of the value itself comes out of the encoder as %2B, so every "+" here is a space
+        val url = fill(a.url.trim(), vars) { URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
         val headers = a.headers.lines().mapNotNull { line ->
             val parts = line.split(":", limit = 2)
             if (parts.size == 2 && parts[0].isNotBlank()) {

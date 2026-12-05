@@ -67,7 +67,7 @@ class WebhookRequestTest {
         assertEquals(filled, call.header("X-All"))
         assertEquals(filled, call.body)
         assertEquals(
-            "https://hooks.example/?v=Doorbell|Chat|org.example.chat|Anna|wake+up|2026-12-05T07%3A00%3A00%2B01%3A00",
+            "https://hooks.example/?v=Doorbell|Chat|org.example.chat|Anna|wake%20up|2026-12-05T07%3A00%3A00%2B01%3A00",
             call.url,
         )
     }
@@ -99,9 +99,19 @@ class WebhookRequestTest {
         val e = event.copy(title = "a b&c=d#e/f?g%h+i", text = "Grüße 😀\nzwei")
         val call = prepare(RuleAction.Webhook(url = "  https://hooks.example/p/a%20b?t={title}&m={text}#x  ", method = "GET"), e)
         assertEquals(
-            "https://hooks.example/p/a%20b?t=a+b%26c%3Dd%23e%2Ff%3Fg%25h%2Bi&m=Gr%C3%BC%C3%9Fe+%F0%9F%98%80%0Azwei#x",
+            "https://hooks.example/p/a%20b?t=a%20b%26c%3Dd%23e%2Ff%3Fg%25h%2Bi&m=Gr%C3%BC%C3%9Fe%20%F0%9F%98%80%0Azwei#x",
             call.url,
         )
+    }
+
+    @Test
+    fun `a space is percent-encoded in the path as in the query, and a plus of the value stays a plus`() {
+        // "+" means a space in a query only: in a path the server would read a plus
+        val call = prepare(
+            RuleAction.Webhook(url = "https://hooks.example/say/{title}/{text}?t={title}", method = "GET"),
+            event.copy(title = "Anna Beispiel", text = "1 + 1"),
+        )
+        assertEquals("https://hooks.example/say/Anna%20Beispiel/1%20%2B%201?t=Anna%20Beispiel", call.url)
     }
 
     @Test
@@ -113,7 +123,7 @@ class WebhookRequestTest {
         )
         assertEquals(tricky, call.header("X-Title"))
         assertEquals(tricky, call.body)
-        assertEquals("https://hooks.example/?t=%7Brule%7D+%7Btime%7D+%241+%24%7Btext%7D+%5Cn+%5C", call.url)
+        assertEquals("https://hooks.example/?t=%7Brule%7D%20%7Btime%7D%20%241%20%24%7Btext%7D%20%5Cn%20%5C", call.url)
     }
 
     @Test
@@ -224,7 +234,7 @@ class WebhookRequestTest {
             WebhookQueue.attempt(prepare(hook, e).also { call = it })
         }
 
-        assertEquals("POST /hook/Chat?t=J%C3%B6rg+M HTTP/1.1", got.line)
+        assertEquals("POST /hook/Chat?t=J%C3%B6rg%20M HTTP/1.1", got.line)
         assertEquals("abc", got.headers["x-token"])
         assertEquals("application/json; charset=utf-8", got.headers["content-type"])
         assertTrue(got.headers["user-agent"], got.headers.getValue("user-agent").startsWith("WakeOnNoti/"))
@@ -236,6 +246,16 @@ class WebhookRequestTest {
         assertEquals("2026-12-05T07:00:00+01:00", sent.getString("time"))
         assertEquals(204, attempt.code)
         assertEquals(Delivery.Verdict.DELIVERED, attempt.verdict)
+    }
+
+    @Test
+    fun `a value with spaces arrives percent-encoded in the path`() {
+        val (got, _) = serve("200 OK") { base ->
+            val hook = RuleAction.Webhook(url = "$base/say/{text}", method = "GET")
+            WebhookQueue.attempt(prepare(hook))
+        }
+
+        assertEquals("GET /say/wake%20up HTTP/1.1", got.line)
     }
 
     @Test
@@ -256,7 +276,7 @@ class WebhookRequestTest {
             WebhookQueue.attempt(prepare(RuleAction.Webhook(url = "$base/send?text={app}:+{text}", method = "GET")))
         }
 
-        assertEquals("GET /send?text=Chat:+wake+up HTTP/1.1", got.line)
+        assertEquals("GET /send?text=Chat:+wake%20up HTTP/1.1", got.line)
         assertNull(got.headers["content-type"])
         assertEquals(0, got.body.size)
         assertEquals(200, attempt.code)

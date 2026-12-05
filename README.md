@@ -33,8 +33,10 @@ with an **Install update** button, and your rules and settings are kept.
   - **contains** – any / all of your words, or regular expressions; in the title,
     the text, or anywhere; optionally case-sensitive or whole words only. A regular expression
     that is not done within a second counts as not matching, and the log says so; it sees the
-    first 8000 characters
-  - **but not** – words that cancel the match
+    first 8000 characters. For a regular expression *anywhere* is one text, title first: `^` is
+    the start of the title and `$` the end of the text (`(?m)` makes them every line's)
+  - **but not** – words that cancel the match; plain words also next to regular expressions,
+    where *whole words only* is for them
   - **skip ongoing** – optionally leaves out ongoing notifications, such as music players,
     navigation and timers, which would otherwise fire with every change
   - **cooldown** – optional minimum time between two firings
@@ -209,7 +211,7 @@ unescaped. This is decided by your template alone, tried with `0` in every place
 placeholder without quotes (`{"count": {text}}`) counts as JSON too, but then the notification
 has to hold something that is JSON there, such as a number. A template with a slip in it (a
 trailing comma, single quotes) is not JSON and goes out as plain text. `Content-Type` is set
-for you unless you give one. Placeholders in the URL are URL-encoded.
+for you unless you give one. Placeholders in the URL are URL-encoded, a space as `%20`.
 
 **Delivery.** A webhook that does not get through is kept and sent again, also after the app was
 closed or the phone restarted. Without a connection, or when the server answers 429 (too many

@@ -15,8 +15,8 @@ object RuleVerdict {
 
     /**
      * Null when [rule] fires for [e], else why not, in a few words for the log. [lastFired] says
-     * when the rule of an id last fired; it is asked only for a rule with a cooldown. [gaveUp] goes
-     * to [Matcher.whyNot].
+     * when the rule of an id last fired, on the clock of [NotiEvent.elapsed] ([CatchUp.lastFired]);
+     * it is asked only for a rule with a cooldown. [gaveUp] goes to [Matcher.whyNot].
      */
     fun whyNot(
         rule: Rule,
@@ -28,7 +28,7 @@ object RuleVerdict {
         if (!rule.enabled) return "off"
         Matcher.whyNot(rule, e, gaveUp)?.let { return it }
         if (calls.firedBefore(rule.id, e)) return FIRED_ALREADY
-        if (coolingDown(rule, e.time, lastFired)) return COOLDOWN
+        if (coolingDown(rule, e.elapsed, lastFired)) return COOLDOWN
         return null
     }
 

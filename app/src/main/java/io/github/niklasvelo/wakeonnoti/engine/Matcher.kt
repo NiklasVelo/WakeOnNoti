@@ -23,6 +23,8 @@ object Matcher {
         if (rule.contacts.isNotEmpty() && contact(rule, e) == null) {
             return if (e.callConnected) "an answered or outgoing call" else "not from its contacts or numbers"
         }
+        // anywhere is one text, title, line break, text: so a pattern's ^ is the title's start and its
+        // $ the text's end, and a pattern may span both. The editor says so (anchorNote)
         val hay = when (rule.field) {
             MatchField.TITLE -> e.title
             MatchField.TEXT -> e.text
@@ -40,6 +42,23 @@ object Matcher {
         }
         return if (fits) null else "its words are not in it"
     }
+
+    /** The editor's note under the words: what ^ and $ mean where title and text are searched as one; else null. */
+    fun anchorNote(rule: Rule): String? =
+        if (rule.mode == MatchMode.REGEX && rule.field == MatchField.ANYWHERE) {
+            "Anywhere is one text, title first: ^ is the start of the title, $ the end of the text. " +
+                "(?m) at the start of a pattern makes them every line's."
+        } else {
+            null
+        }
+
+    /**
+     * The editor's name for [Rule.wholeWord]. It holds for plain words, and those that cancel are
+     * plain words in every mode - with patterns they are the only ones, so it says so there.
+     */
+    fun wholeWordLabel(mode: MatchMode): String =
+        (if (mode == MatchMode.REGEX) "Whole words only for “But not”" else "Whole words only") +
+            " (“wake” does not match “awake”)"
 
     /** The first of the rule's contacts that [e] is from, and how that showed; null if none. */
     fun contact(rule: Rule, e: NotiEvent): Pair<RuleContact, ContactMatch.Via>? =

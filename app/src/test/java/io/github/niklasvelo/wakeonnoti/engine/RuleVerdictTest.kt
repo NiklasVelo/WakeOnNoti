@@ -90,10 +90,20 @@ class RuleVerdictTest {
     }
 
     @Test
-    fun `the cooldown counts from the notification's time, which for a caught-up one is its post time`() {
+    fun `the cooldown counts to the notification's time, which for a caught-up one is its post time`() {
         // posted 10 s after the last firing, handled whenever the listener is back
         assertEquals("cooldown", why(minute, noti(at = t0 + 10 * sec), lastFired = t0))
         assertNull(why(minute, noti(at = t0 + 90 * sec), lastFired = t0))
+    }
+
+    @Test
+    fun `the cooldown is measured by the clock since boot, not by the wall clock`() {
+        fun posted(wall: Long, up: Long) = noti(at = wall).copy(elapsed = up)
+        // the last firing was at 100 s up; the wall clock was set back a day, or forward one, since
+        for (wall in listOf(t0 - 86_400 * sec, t0 + 86_400 * sec)) {
+            assertEquals("cooldown", why(minute, posted(wall, 160 * sec - 1), lastFired = 100 * sec))
+            assertNull(why(minute, posted(wall, 160 * sec), lastFired = 100 * sec))
+        }
     }
 
     @Test
@@ -105,8 +115,8 @@ class RuleVerdictTest {
             override fun getString(key: String) = kept[key] as String?
             override fun putString(key: String, value: String) { kept[key] = value }
         }
-        CatchUp(state, Stamps(state)) { t0 }.fired(minute.id, noti(), t0)
-        val restarted = CatchUp(state, Stamps(state)) { t0 + 30 * sec }
+        CatchUp(state, Stamps(state), { t0 }, { 1 }) { t0 }.fired(minute.id, noti())
+        val restarted = CatchUp(state, Stamps(state), { t0 + 30 * sec }, { 1 }) { t0 + 30 * sec }
         val verdict = { at: Long -> RuleVerdict.whyNot(minute, noti("wake again", at = at), CallTracker()) { restarted.lastFired(it) } }
         assertEquals("cooldown", verdict(t0 + 30 * sec))
         assertNull(verdict(t0 + 60 * sec))
@@ -120,11 +130,12 @@ class RuleVerdictTest {
         val call = noti("wake: incoming call", category = NotiEvent.CATEGORY_CALL)
         assertNull(why(minute, call, calls))
         calls.fired(minute.id, call)
-        val update = call.copy(time = t0 + sec)
-        assertEquals("fired for this call already", why(minute, update, calls, lastFired = t0))
-        assertEquals("fired for this call already", why(minute, call.copy(time = t0 + 3600 * sec), calls, lastFired = t0))
+        fun later(seconds: Long, key: String = "a") =
+            noti("wake: incoming call", at = t0 + seconds * sec, key = key, category = NotiEvent.CATEGORY_CALL)
+        assertEquals("fired for this call already", why(minute, later(1), calls, lastFired = t0))
+        assertEquals("fired for this call already", why(minute, later(3600), calls, lastFired = t0))
         // the next call is a new one, but the rule may still be cooling down
-        val next = call.copy(key = "b", time = t0 + 10 * sec)
+        val next = later(10, key = "b")
         assertEquals("cooldown", why(minute, next, calls, lastFired = t0))
     }
 }

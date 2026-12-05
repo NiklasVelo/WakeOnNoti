@@ -361,6 +361,24 @@ Offline: `svc wifi disable` and `svc data disable`.
   (`ExemptServicesLiveData`), and Settings then greys the switch out (One UI hides it). The old
   check stayed red on the owner's A17 with nothing to switch (2026-11-03). Verified on the
   emulator: access on -> switch disabled+off; access off -> switch enabled+on.
+- **Durations go by the clock since boot, not the wall clock (AutoAI task #1431).** A clock set back held
+  cooldowns and `Dedupe`'s 30 s until it had caught up. `NotiEvent.elapsed` (SystemClock.elapsedRealtime;
+  `postedAt` for what a reconnect finds) is what both are measured by, `NotiEvent.time` stays the wall
+  clock for what is shown, sent and compared with post times. `elapsed` differs with every post:
+  whatever is keyed on a whole `NotiEvent` has to leave it out (`CatchUp.judgedAs`), and a test that
+  copies an event with a new `time` has to give it a new `elapsed`. `CatchUp` keeps a rule's last firing as
+  [time, elapsed, boot number]; after a reboot it goes by the wall clock, but never by less than the
+  uptime. Still on the wall clock: the catch-up stamp (compared with `sbn.postTime`), the doctor's
+  repair backoff and wait, the updater's 6-hour background check. **The cooldown had hidden a second
+  problem:** after a clock set back every notification still showing looked newer than the stamp, so a
+  reconnect replayed them; with the cooldown running on, an old one rang (emulator). `CatchUp.plan`
+  now takes a post time more than a minute ahead of the clock as known. To set the emulator's clock:
+  `settings put global auto_time 0`, `adb root`, `date -u MMDDhhmmYYYY.ss`, `adb unroot`.
+  Verified on the emulator (2026-12-05, API 35, debug build, the clock set back by a day): cooldown
+  and the 30 s ran out on time, the cooldown also across a killed process; an update and a restart
+  replayed nothing old, a dropped listener still caught up. Across a reboot: unit tests only.
+- **A title part is a repeat only as whole words of a longer one** (`NotiEvent.join`, task #1431): by
+  letters alone the sender "Anna" vanished in the group "Annabell's party". The text is joined alike.
 - **Group summaries are skipped** - they repeat their children.
 - **A rule's regex must not run on the main thread unguarded (AutoAI task #1421).** The rules are
   checked in the listener's callbacks, and a pattern like `(a+)+$` on a long run of "a" and a "b" can

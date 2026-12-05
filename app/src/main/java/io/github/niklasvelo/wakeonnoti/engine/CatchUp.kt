@@ -2,6 +2,7 @@ package io.github.niklasvelo.wakeonnoti.engine
 
 import io.github.niklasvelo.wakeonnoti.data.Rule
 import io.github.niklasvelo.wakeonnoti.data.Stamps
+import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 
@@ -33,6 +34,13 @@ import java.security.MessageDigest
  *   remembered here by key and content ([handled]). A removal seen live forgets it ([forget]): a
  *   re-alert after a dismissal fires again.
  * - the rules' cooldowns ([lastFired]) are kept here as well, so they hold across that restart.
+ * - what was posted before the clock was set back looks newer than a stamp taken since. A post time
+ *   more than [CLOCK_SLACK_MS] ahead of the clock gives that away: it is known, not caught up. (One
+ *   that came during an outage in which the clock was set back is lost with it.)
+ *
+ * Two clocks. The stamp and the age limit go by the wall clock, as they are compared with Android's
+ * post times. A cooldown goes by [monotonic], which nobody can set: by the wall clock, setting it
+ * back held the rule until the clock had caught up (AutoAI task #1431).
  *
  * Lives in this phone's own state (shared_prefs, never in a backup), as hashes: no notification text.
  * No Android in here, so tests reach it.
@@ -40,6 +48,10 @@ import java.security.MessageDigest
 class CatchUp(
     private val state: State,
     private val stamps: Stamps,
+    /** The clock since boot, as [NotiEvent.elapsed]: SystemClock.elapsedRealtime on the phone. */
+    private val monotonic: () -> Long,
+    /** Which boot [monotonic] counts from (Settings.Global.BOOT_COUNT); -1 if Android does not say. */
+    private val bootCount: () -> Int,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
 
@@ -50,13 +62,16 @@ class CatchUp(
     }
 
     data class Plan(
-        /** Posted before the stamp, or [handled] already: a re-post of these is no news. */
+        /** Posted before the stamp or before the clock was set back, or [handled]: a re-post of these is no news. */
         val known: List<NotiEvent> = emptyList(),
         /** Came during the outage, at most [MAX_AGE_MS] old: through the rules, oldest first. */
         val replay: List<NotiEvent> = emptyList(),
         /** Came during the outage, older: fires nothing. */
         val tooOld: List<NotiEvent> = emptyList(),
     )
+
+    /** When a rule last fired, by both clocks: [time] the wall clock, [elapsed] the clock since boot number [boot]. */
+    private data class Firing(val time: Long, val elapsed: Long, val boot: Int)
 
     /** Between [connected] and [caughtUp]: what came during the outage is not handled yet, so the stamp holds. */
     private var catchingUp = false
@@ -73,21 +88,26 @@ class CatchUp(
     private val heldHere = HashSet<String>()
 
     /**
-     * Whether a rule fits, by all of a notification but its key and time, under [judgedRules]: so that
-     * [heldBack] does not match re-posts again. A player's come every second, each pattern costs a
-     * thread, and one that is given up must not run twice on the same text ([PatternGuard]).
+     * Whether a rule fits, by all of a notification but its key and times ([judgedAs]), under
+     * [judgedRules]: so that [heldBack] does not match re-posts again. A player's come every second,
+     * each pattern costs a thread, and one that is given up must not run twice on the same text
+     * ([PatternGuard]).
      */
     private val fitting = object : LinkedHashMap<NotiEvent, Boolean>() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<NotiEvent, Boolean>?) = size > MAX_JUDGED
     }
     private var judgedRules: List<Rule> = emptyList()
 
-    /** Rule id -> when it last fired. Read on first use. */
-    private val cooldowns: MutableMap<String, Long> by lazy {
-        val out = LinkedHashMap<String, Long>()
+    /** Rule id -> when it last fired, kept as [time, elapsed, boot]. Read on first use. */
+    private val cooldowns: MutableMap<String, Firing> by lazy {
+        val out = LinkedHashMap<String, Firing>()
         runCatching {
             val o = JSONObject(state.getString(KEY_COOLDOWNS) ?: "{}")
-            o.keys().forEach { out[it] = o.getLong(it) }
+            o.keys().forEach { id ->
+                // a plain number is from a build between 0.4.1 and this form, none of them released
+                val a = o.optJSONArray(id) ?: return@forEach
+                out[id] = Firing(a.getLong(0), a.getLong(1), a.getInt(2))
+            }
         }
         out
     }
@@ -126,17 +146,25 @@ class CatchUp(
     fun plan(active: List<NotiEvent>, since: Long?, now: Long = clock()): Plan {
         // no stamp: the first start of a version that keeps one, nothing tells new from known
         if (since == null) return Plan(known = active)
-        val (missed, known) = active.partition { it.time > since && !(handled(it) && idOf(it) !in heldHere) }
+        // far ahead of the clock: posted before it was set back, so neither the stamp nor the age says
+        // anything. The cooldown cannot be counted on to hold these: it runs on, whatever the clock does
+        val (missed, known) = active.partition {
+            it.time > since && it.time - now <= CLOCK_SLACK_MS && !(handled(it) && idOf(it) !in heldHere)
+        }
         val (replay, tooOld) = missed.partition { now - it.time <= MAX_AGE_MS }
         return Plan(known, replay.sortedBy { it.time }, tooOld)
     }
 
-    /** [ruleId] fired for [e] at [at]: for its cooldown, and so that [e] unchanged is never caught up. */
+    /** [ruleId] fired for [e]: for its cooldown, and so that [e] unchanged is never caught up. */
     @Synchronized
-    fun fired(ruleId: String, e: NotiEvent, at: Long) {
-        cooldowns[ruleId] = maxOf(cooldowns[ruleId] ?: at, at)
-        while (cooldowns.size > MAX_RULES) cooldowns.remove(cooldowns.minByOrNull { it.value }!!.key)
-        state.putString(KEY_COOLDOWNS, JSONObject().apply { cooldowns.forEach { (id, t) -> put(id, t) } }.toString())
+    fun fired(ruleId: String, e: NotiEvent) {
+        // only ever forward: one caught up late does not take back a later firing
+        val last = lastFired(ruleId)
+        if (last == null || e.elapsed >= last) cooldowns[ruleId] = Firing(e.time, e.elapsed, bootCount())
+        while (cooldowns.size > MAX_RULES) cooldowns.remove(cooldowns.keys.minByOrNull { lastFired(it)!! }!!)
+        val kept = JSONObject()
+        cooldowns.forEach { (id, f) -> kept.put(id, JSONArray().put(f.time).put(f.elapsed).put(f.boot)) }
+        state.putString(KEY_COOLDOWNS, kept.toString())
         remember(e)
     }
 
@@ -147,6 +175,9 @@ class CatchUp(
     @Synchronized
     fun gaveUp(e: NotiEvent) = remember(e)
 
+    /** [e] without what differs from one post of the same notification to the next. */
+    private fun judgedAs(e: NotiEvent) = e.copy(key = "", time = 0, elapsed = 0)
+
     /** What the rules made of [e]: whether one of [rules] fits it ([RuleVerdict.fits]). */
     @Synchronized
     fun judged(e: NotiEvent, rules: List<Rule>, fits: Boolean) {
@@ -154,7 +185,7 @@ class CatchUp(
             fitting.clear()
             judgedRules = rules
         }
-        fitting[e.copy(key = "", time = 0)] = fits
+        fitting[judgedAs(e)] = fits
     }
 
     /**
@@ -166,7 +197,7 @@ class CatchUp(
     @Synchronized
     fun heldBack(e: NotiEvent, rules: List<Rule>, gaveUp: (Rule, pattern: String, why: String) -> Unit = { _, _, _ -> }) {
         if (handled(e)) return
-        val fits = fitting[e.copy(key = "", time = 0)]?.takeIf { rules == judgedRules }
+        val fits = fitting[judgedAs(e)]?.takeIf { rules == judgedRules }
             ?: rules.any { rule ->
                 rule.enabled && Matcher.whyNot(rule, e) { pattern, why -> gaveUp(rule, pattern, why) } == null
             }.also { judged(e, rules, it) }
@@ -189,8 +220,22 @@ class CatchUp(
         return true
     }
 
+    /**
+     * When [ruleId] last fired, on the clock of [NotiEvent.elapsed]; null if it never did.
+     *
+     * Within the boot it fired in, that is what was kept, whatever the wall clock was set to since.
+     * After a reboot only the wall clock tells how long ago it was. It was before this boot though,
+     * so at least as long as the phone is up: the answer is never above 0, and even with the clock
+     * set back a cooldown is over one cooldown after the boot.
+     */
     @Synchronized
-    fun lastFired(ruleId: String): Long? = cooldowns[ruleId]
+    fun lastFired(ruleId: String): Long? {
+        val f = cooldowns[ruleId] ?: return null
+        val up = monotonic()
+        // without a boot count, a kept time ahead of the clock since boot still tells a reboot
+        if (f.boot == bootCount() && f.elapsed <= up) return f.elapsed
+        return up - maxOf(clock() - f.time, up)
+    }
 
     /** Dismissed or cancelled, seen live: the next post under this key may fire again. */
     @Synchronized
@@ -207,6 +252,8 @@ class CatchUp(
     companion object {
         /** A caught-up notification fires only up to this age (Niklas, 2026-12-05). */
         const val MAX_AGE_MS = 30 * 60_000L
+        /** How far ahead of the clock a post time may be and still count: a small correction of the clock. */
+        const val CLOCK_SLACK_MS = 60_000L
         const val MAX_HANDLED = 50
         const val MAX_RULES = 100
         const val MAX_JUDGED = 100

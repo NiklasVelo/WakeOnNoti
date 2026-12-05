@@ -1,6 +1,9 @@
 package io.github.niklasvelo.wakeonnoti.engine
 
+import io.github.niklasvelo.wakeonnoti.data.Rule
+import io.github.niklasvelo.wakeonnoti.data.RuleContact
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -33,12 +36,37 @@ class NotiTextTest {
     }
 
     @Test
-    fun `a part that a longer one already holds is left out`() {
+    fun `a part that stands in a longer one as whole words is left out`() {
         assertEquals("Anna Beispiel", title(title = "Anna", bigTitle = "Anna Beispiel", sender = "Anna"))
-        // by its letters alone, also in the middle of a word
-        assertEquals("Annabell's party", title(conversation = "Annabell's party", sender = "Anna"))
+        assertEquals(
+            "Family (2 messages): Anna",
+            title(conversation = "Family", title = "Family (2 messages): Anna", sender = "Anna"),
+        )
+        // a later whole occurrence counts, after one inside a longer word
+        assertEquals("Annabell and Anna", title(title = "Annabell and Anna", sender = "Anna"))
+        // signs in a part are meant as written, never as a pattern
+        assertEquals("Team (A+) news", title(title = "Team (A+) news", sender = "(A+)"))
         // case is part of the letters
         assertEquals("ANNA · anna", title(title = "ANNA", bigTitle = "anna"))
+    }
+
+    @Test
+    fun `letters inside a longer word are no repeat`() {
+        assertEquals("Annabell's party · Anna", title(conversation = "Annabell's party", sender = "Anna"))
+        assertEquals("Joanna's group · anna", title(conversation = "Joanna's group", sender = "anna"))
+        assertEquals("Anna2 · Anna", title(title = "Anna2", sender = "Anna"))
+        assertEquals("anna_b · anna", title(title = "anna_b", sender = "anna"))
+        assertEquals("Jürgen · Jür", title(title = "Jürgen", sender = "Jür"))
+        // a script that writes vowels as marks: the mark belongs to the word
+        assertEquals("रामा · राम", title(title = "रामा", sender = "राम"))
+        // the text is put together the same way: a short message is not swallowed by an account's name
+        assertEquals("ok\nBookshop", text(message = "ok", subText = "Bookshop"))
+    }
+
+    @Test
+    fun `a contact's rule finds the sender in a group whose name starts with the same letters`() {
+        val e = NotiEvent(pkg = "org.example.chat", appName = "Chat", text = "hi", title = title("Annabell's party", sender = "Anna"))
+        assertTrue(Matcher.matches(Rule(contacts = listOf(RuleContact(name = "Anna"))), e))
     }
 
     @Test

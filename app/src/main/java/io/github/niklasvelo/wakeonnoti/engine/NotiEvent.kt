@@ -6,6 +6,7 @@ import android.content.Context
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.service.notification.StatusBarNotification
 import androidx.annotation.RequiresApi
 import io.github.niklasvelo.wakeonnoti.system.Apps
@@ -46,8 +47,24 @@ data class NotiEvent(
      * MODE_NORMAL (0) when the ringer is silent. -1 = not read. Needs no permission.
      */
     val audioMode: Int = -1,
+    /** When it came, or was posted, by the wall clock: what is shown and sent, and compared with post times. */
     val time: Long = System.currentTimeMillis(),
+    /**
+     * The same moment on the clock since boot (SystemClock.elapsedRealtime), which nobody can set:
+     * what a cooldown and [Dedupe]'s window are measured by. Setting the phone's clock back would
+     * otherwise hold both until it had caught up. Means nothing after a reboot ([CatchUp] sees to
+     * the cooldown there). Where it is not given (tests) it runs along with [time].
+     */
+    val elapsed: Long = time,
 ) {
+    /**
+     * This event, read just now, as one posted at [posted]: what a reconnect finds showing. [time]
+     * is the post time, and [elapsed] lies as far back as that was when it was read. Android gives
+     * the post time by the wall clock only, so a clock set since the post changes that age; a post
+     * time ahead of the clock counts as just posted ([CatchUp.plan] drops one far ahead).
+     */
+    fun postedAt(posted: Long) = copy(time = posted, elapsed = elapsed - (time - posted).coerceAtLeast(0))
+
     val fingerprint get() = listOf(pkg, title, text, stamp.toString()).joinToString("\u0001")
 
     /** A call in progress, ringing or not: the phone app's (or WhatsApp's) call notification. */
@@ -177,6 +194,7 @@ data class NotiEvent(
                 audioMode = if (n.category == Notification.CATEGORY_CALL || callType != 0) {
                     runCatching { context.getSystemService(AudioManager::class.java)?.mode }.getOrNull() ?: -1
                 } else -1,
+                elapsed = SystemClock.elapsedRealtime(),
             )
         }
 
@@ -267,10 +285,20 @@ data class NotiEvent(
             return join(texts, "\n")
         }
 
-        /** Drops blanks, repeats, and parts contained in a longer part (BIG_TEXT usually repeats TEXT). */
+        /**
+         * Drops blanks, repeats, and parts that stand in a longer part as whole words (BIG_TEXT
+         * usually repeats TEXT). Letters inside a longer word are no repeat: the sender "Anna" in
+         * the group "Annabell's party" is somebody the title would otherwise not name.
+         */
         private fun join(parts: List<String>, separator: String): String {
             val clean = parts.filter { it.isNotEmpty() }.distinct()
-            return clean.filter { p -> clean.none { o -> o != p && o.contains(p) } }.joinToString(separator)
+            return clean.filter { p -> clean.none { o -> o != p && holds(o, p) } }.joinToString(separator)
         }
+
+        /** [part] stands in [longer] with no letter, digit or "_" (or a letter's mark) right before or after it. */
+        private fun holds(longer: String, part: String): Boolean =
+            part in longer && Regex("(?<!$WORD)" + Regex.escape(part) + "(?!$WORD)").containsMatchIn(longer)
+
+        private const val WORD = "[\\p{L}\\p{M}\\p{N}_]"
     }
 }

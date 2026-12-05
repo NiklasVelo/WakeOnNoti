@@ -52,6 +52,9 @@ object Store {
                 prefs.edit().apply { values.forEach { (key, time) -> putLong(key, time) } }.apply()
         })
     }
+    /** How often this phone has booted (Settings.Global.BOOT_COUNT), -1 if Android does not say: tells CatchUp a reboot. */
+    var bootCount = -1
+        private set
     private val io = Executors.newSingleThreadExecutor()
     private val state = MutableStateFlow(Config())
     private val unreadableState = MutableStateFlow(false)
@@ -71,6 +74,10 @@ object Store {
         fun slot(name: String) = AtomicSlot(File(dir, name))
         keeper = ConfigKeeper(slot(FILE), slot(LAST_GOOD), slot(SET_ASIDE), slot(BROKEN), slot(SECRETS))
         prefs = context.getSharedPreferences("state", Context.MODE_PRIVATE)
+        // Settings here is this package's own, hence the full name. Nothing worth failing a start over
+        bootCount = runCatching {
+            android.provider.Settings.Global.getInt(context.contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1)
+        }.getOrDefault(-1)
         val loaded = keeper.load()
         state.value = loaded.config
         restorableState.value = keeper.restorable()

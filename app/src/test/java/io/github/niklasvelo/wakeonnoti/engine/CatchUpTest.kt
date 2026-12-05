@@ -25,14 +25,20 @@ class CatchUpTest {
         override fun putString(key: String, value: String) { strings[key] = value; stringWrites++ }
     }
 
-    /** A process's own: what it holds in memory is gone with it, [state] stays. */
-    private fun catchUpOn(state: MapState, clock: () -> Long) = CatchUp(state, Stamps(state), clock)
+    /**
+     * A process's own: what it holds in memory is gone with it, [state] stays. Nobody sets the clock
+     * and nobody reboots here, so both clocks are [now] (ClockSetBackTest does otherwise).
+     */
+    private fun catchUpOn(state: MapState = MapState(), now: () -> Long) = CatchUp(state, Stamps(state), now, { 1 }, now)
 
     private val t0 = 1_800_000_000_000L
     private val min = 60_000L
 
     private fun noti(key: String, text: String, at: Long, title: String = "Anna") =
         NotiEvent(pkg = "org.example.chat", appName = "Chat", title = title, text = text, key = key, time = at)
+
+    /** The same notification posted again at [time], by both clocks (a copy would keep the old [NotiEvent.elapsed]). */
+    private fun NotiEvent.again(time: Long) = copy(time = time, elapsed = time)
 
     private val wake = Rule(id = "wake", keywords = listOf("wake up"))
 
@@ -44,14 +50,14 @@ class CatchUpTest {
         val state = MapState()
         var now = t0
         var stamps = Stamps(state)
-        var catchUp = CatchUp(state, stamps) { now }
+        var catchUp = CatchUp(state, stamps, { now }, { 1 }) { now }
         var dedupe = Dedupe()
         var calls = CallTracker()
         val rang = mutableListOf<String>()
 
         fun restart() {
             stamps = Stamps(state)
-            catchUp = CatchUp(state, stamps) { now }
+            catchUp = CatchUp(state, stamps, { now }, { 1 }) { now }
             dedupe = Dedupe()
             calls = CallTracker()
         }
@@ -89,7 +95,7 @@ class CatchUpTest {
             if (fits.isEmpty() && e.isCall) catchUp.heldBack(e, rules)
             fits.forEach { r ->
                 calls.fired(r.id, e)
-                catchUp.fired(r.id, e, e.time)
+                catchUp.fired(r.id, e)
                 rang += "${r.id}: ${e.text}"
             }
         }
@@ -167,6 +173,22 @@ class CatchUpTest {
     }
 
     @Test
+    fun `what was posted before the clock was set back is not caught up, though it looks newer than the stamp`() {
+        val c = catchUpOn { t0 }
+        // set back a day, and the stamp taken since: the old one still shows its post time of the old clock
+        val since = t0 - 5 * min
+        val old = noti("a", "wake up", t0 + 24 * 60 * min)
+        val farAhead = noti("b", "wake up", t0 + CatchUp.CLOCK_SLACK_MS + 1)
+        val during = noti("c", "wake up now", t0 - min)
+        // a small correction of the clock must not lose what just came
+        val justAhead = noti("d", "wake up!", t0 + CatchUp.CLOCK_SLACK_MS)
+        val plan = c.plan(listOf(old, farAhead, during, justAhead), since, t0)
+        assertEquals(listOf(old, farAhead), plan.known)
+        assertEquals(listOf(during, justAhead), plan.replay)
+        assertTrue(plan.tooOld.isEmpty())
+    }
+
+    @Test
     fun `a wake-up older than 30 minutes rings nothing, also not when it is re-posted after the next outage`() {
         val p = Phone()
         p.posted(noti("x", "hello", p.now))
@@ -178,7 +200,7 @@ class CatchUpTest {
         // the process dies, the app re-posts it unchanged meanwhile: still given up, never late
         p.restart()
         p.now += 10 * min
-        p.reconnect(listOf(wakeUp.copy(time = p.now - min)))
+        p.reconnect(listOf(wakeUp.again(p.now - min)))
         assertTrue(p.rang.isEmpty())
     }
 
@@ -350,7 +372,8 @@ class CatchUpTest {
         val rules = listOf(wake)
         // told here that none fits, so that one asked again would show
         c.judged(e, rules, fits = false)
-        c.heldBack(e.copy(time = t0 + 1_000), rules)
+        // a later post of the same: its times differ, both of them, and it is the same all the same
+        c.heldBack(e.again(t0 + 1_000), rules)
         c.heldBack(e.copy(key = "b"), rules)
         assertFalse(c.handled(e))
         assertFalse(c.handled(e.copy(key = "b")))
@@ -410,7 +433,7 @@ class CatchUpTest {
         p.now += 5 * min
         p.posted(noti("x", "hello", p.now))
         p.now += 30_000
-        val again = standing.copy(time = p.now)
+        val again = standing.again(p.now)
         p.posted(again)
         p.restart()
         p.now += min
@@ -428,7 +451,7 @@ class CatchUpTest {
         p.now += 5 * min + 30_000
         p.posted(noti("x", "hello", p.now))
         p.now += 20_000
-        val again = held.copy(time = p.now)  // unchanged: no news, though the cooldown is over
+        val again = held.again(p.now)  // unchanged: no news, though the cooldown is over
         p.posted(again)
         p.restart()
         p.now += min
@@ -442,7 +465,7 @@ class CatchUpTest {
         val ringing = noti("c", "Incoming call", p.now, title = "Unknown").copy(category = NotiEvent.CATEGORY_CALL)
         p.posted(ringing)
         p.now += 10_000
-        val named = ringing.copy(title = "Anna", time = p.now)
+        val named = ringing.copy(title = "Anna").again(p.now)
         p.posted(named)
         p.restart()
         p.now += min
@@ -477,7 +500,7 @@ class CatchUpTest {
         p.posted(back)
         assertEquals(1, p.rang.size)
         p.now += 5 * min  // the listener is gone, the process is not
-        p.reconnect(listOf(back.copy(time = p.now - min)))
+        p.reconnect(listOf(back.again(p.now - min)))
         assertEquals(listOf("wake: wake up", "wake: wake up"), p.rang)
     }
 
@@ -496,7 +519,7 @@ class CatchUpTest {
     fun `the memory is capped, the oldest goes first`() {
         val c = catchUpOn(MapState()) { t0 }
         val all = (0..CatchUp.MAX_HANDLED).map { noti("k$it", "wake up", t0) }
-        all.forEach { c.fired("wake", it, t0) }
+        all.forEach { c.fired("wake", it) }
         assertFalse(c.handled(all.first()))
         assertTrue(all.drop(1).all { c.handled(it) })
     }
@@ -505,8 +528,8 @@ class CatchUpTest {
     fun `a rule's last firing only moves forward`() {
         val state = MapState()
         val c = catchUpOn(state) { t0 }
-        c.fired("wake", noti("a", "wake up", t0), t0)
-        c.fired("wake", noti("b", "wake up", t0 - min), t0 - min)
+        c.fired("wake", noti("a", "wake up", t0))
+        c.fired("wake", noti("b", "wake up", t0 - min))
         assertEquals(t0, catchUpOn(state) { t0 }.lastFired("wake"))
         assertNull(c.lastFired("other"))
     }
@@ -515,7 +538,7 @@ class CatchUpTest {
     fun `an event without a key is never remembered, only its rule's firing`() {
         val c = catchUpOn(MapState()) { t0 }
         val sample = noti("", "wake up", t0)
-        c.fired("wake", sample, t0)
+        c.fired("wake", sample)
         assertFalse(c.handled(sample))
         assertEquals(t0, c.lastFired("wake"))
     }

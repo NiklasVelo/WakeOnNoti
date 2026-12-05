@@ -2,6 +2,7 @@ package io.github.niklasvelo.wakeonnoti.engine
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.SystemClock
 import android.text.format.DateUtils
 import io.github.niklasvelo.wakeonnoti.actions.Webhook
 import io.github.niklasvelo.wakeonnoti.alarm.AlarmInfo
@@ -16,7 +17,9 @@ object RuleEngine {
     private val dedupe = Dedupe()
     private val calls = CallTracker()
     /** Store.prefs is there from App.onCreate on, before any listener callback can come. */
-    private val catchUp by lazy { CatchUp(PrefsState(Store.prefs), Store.stamps) }
+    private val catchUp by lazy {
+        CatchUp(PrefsState(Store.prefs), Store.stamps, SystemClock::elapsedRealtime, { Store.bootCount })
+    }
 
     /** The listener is connected and has been handed everything until now ([CatchUp.markLive]). */
     fun markLive(flush: Boolean = false) = catchUp.markLive(flush)
@@ -91,7 +94,7 @@ object RuleEngine {
         if (fits.isEmpty() && e.isCall) heldBack(e, rules)
         fits.forEach { (rule, _) ->
             calls.fired(rule.id, e)
-            catchUp.fired(rule.id, e, e.time)
+            catchUp.fired(rule.id, e)
             fire(context, rule, e, caughtUp = caughtUp)
         }
     }

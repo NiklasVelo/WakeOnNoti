@@ -36,7 +36,7 @@ class NotiListener : NotificationListenerService() {
             activeNotifications?.mapNotNull { sbn ->
                 if (!counts(sbn)) return@mapNotNull null
                 // its post time, not now: how old it is decides whether it may still fire
-                runCatching { NotiEvent.from(this, sbn).copy(time = sbn.postTime) }
+                runCatching { NotiEvent.from(this, sbn).postedAt(sbn.postTime) }
                     .onFailure { Log.w(TAG, "could not read ${sbn.key}", it) }
                     .getOrNull()
             }
