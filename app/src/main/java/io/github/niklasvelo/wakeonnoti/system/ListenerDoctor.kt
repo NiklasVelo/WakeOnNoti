@@ -28,7 +28,8 @@ import java.util.Date
  * The doctor checks the binding for real ([NotiListener.isLive]) every 2 minutes while
  * the process lives and on app start, resume, boot, update and the watchdog job. When it
  * is gone it repairs in steps ([Health.rebind], then [Health.nudge]), backs off between
- * automatic attempts, logs each one, and posts a notification if it stays gone.
+ * automatic attempts, logs each one, and posts a notification if it stays gone. Notification access
+ * that is switched off is posted once per loss, not again by every new process ([OutageNotice]).
  * Everything runs on one thread, so attempts never overlap. Each check that finds it connected
  * moves the time a reconnect catches up from (CatchUp): what came after it, during an outage,
  * still fires.
@@ -60,6 +61,7 @@ object ListenerDoctor {
     /** Automatic repairs after 1, 2, 3, 4+ failures (manual ones and app opens always run). */
     private val BACKOFF_MIN = longArrayOf(2, 5, 15, 30)
     private const val KEY_HAD_ACCESS = "listenerHadAccess"
+    private const val KEY_ACCESS_LOSS_REPORTED = "accessLossReported"
 
     private val handler = Handler(HandlerThread("listener-doctor").apply { start() }.looper)
     private val mutableStatus = MutableStateFlow(Status())
@@ -68,7 +70,7 @@ object ListenerDoctor {
     private lateinit var app: Context
     private var failedRepairs = 0
     private var nextAutoRepairAt = 0L
-    private var outageNotified = false
+    private val notice = OutageNotice(PrefsMemory, ::postOutage, ::cancelOutage)
 
     private val tick = object : Runnable {
         override fun run() {
@@ -149,18 +151,14 @@ object ListenerDoctor {
             State.CONNECTED -> {
                 // checked for real: the time a reconnect catches up from (RuleEngine.onConnected)
                 RuleEngine.markLive()
-                Store.prefs.edit().putBoolean(KEY_HAD_ACCESS, true).apply()
                 failedRepairs = 0
                 nextAutoRepairAt = 0
-                if (outageNotified) {
-                    Notifications.cancelListenerDown(app)
-                    outageNotified = false
-                    Log.i(TAG, "outage notification cleared")
-                }
+                notice.connected()
             }
-            // only an outage if it ever worked: a fresh install simply has no access yet
-            State.NO_ACCESS -> if (Store.prefs.getBoolean(KEY_HAD_ACCESS, false)) notifyOutage(noAccess = true)
-            else -> Unit
+            // posted once per loss, and only if it ever worked: a fresh install simply has no access yet
+            State.NO_ACCESS -> notice.accessOff()
+            State.DISCONNECTED -> notice.accessOn()
+            State.CHECKING -> Unit
         }
     }
 
@@ -203,7 +201,7 @@ object ListenerDoctor {
                 if (Health.isSamsung) ", and add it to Never sleeping apps (Settings → Battery)" else "",
         )
         record(probe())
-        if (mutableStatus.value.state == State.DISCONNECTED) notifyOutage(noAccess = false)
+        if (mutableStatus.value.state == State.DISCONNECTED) notice.stillGone()
     }
 
     private fun awaitLive(): Boolean {
@@ -220,10 +218,26 @@ object ListenerDoctor {
         mutableStatus.update { it.copy(repairing = false, lastRepair = "$at – $what") }
     }
 
-    private fun notifyOutage(noAccess: Boolean) {
-        if (outageNotified) return
+    private fun postOutage(noAccess: Boolean): Boolean {
         Notifications.listenerDown(app, noAccess)
-        outageNotified = true
-        Log.i(TAG, "outage notification posted (noAccess=$noAccess)")
+        // without the permission Android drops it without a word
+        val shown = Health.canNotify(app)
+        if (shown) Log.i(TAG, "outage notification posted (noAccess=$noAccess)")
+        return shown
+    }
+
+    private fun cancelOutage() {
+        Notifications.cancelListenerDown(app)
+        Log.i(TAG, "outage notification cleared")
+    }
+
+    /** What [OutageNotice] keeps across process starts: this phone's own state, in no backup. */
+    private object PrefsMemory : OutageNotice.Memory {
+        override var hadAccess: Boolean
+            get() = Store.prefs.getBoolean(KEY_HAD_ACCESS, false)
+            set(value) = Store.prefs.edit().putBoolean(KEY_HAD_ACCESS, value).apply()
+        override var accessLossReported: Boolean
+            get() = Store.prefs.getBoolean(KEY_ACCESS_LOSS_REPORTED, false)
+            set(value) = Store.prefs.edit().putBoolean(KEY_ACCESS_LOSS_REPORTED, value).apply()
     }
 }

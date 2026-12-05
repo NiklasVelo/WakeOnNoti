@@ -236,6 +236,12 @@ Offline: `svc wifi disable` and `svc data disable`.
 - **`hasAccess()` must ask NotificationManager** (`isNotificationListenerAccessGranted`),
   not Settings.Secure: the setting lags, and right after access was granted the doctor saw
   a connected listener with "no access" and posted a false outage notification.
+- **Switched off access is posted once per loss (AutoAI task #1410, `OutageNotice`).** Up to 0.4.1
+  only the process remembered it, so every new one (boot, watchdog job, opening the app) alerted
+  again, also someone who had switched access off on purpose. Now `accessLossReported` in the prefs
+  holds until any check finds access on, connected or not; it is set only if the app may post
+  notifications. It also takes back an "access is off" that an earlier process posted. A listener
+  gone with access on is still posted once per outage and process.
 - **"Pause app activity if unused" never applies while notification access is on.**
   `isAutoRevokeWhitelisted()` (and `PackageManagerCompat.getUnusedAppRestrictionsStatus`,
   which is that call on 11+) only sees the user's or installer's exemption; PermissionController's

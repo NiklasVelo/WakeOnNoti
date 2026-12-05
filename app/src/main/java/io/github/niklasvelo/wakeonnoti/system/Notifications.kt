@@ -66,13 +66,17 @@ object Notifications {
         ))
     }
 
-    /** Once per outage; ListenerDoctor cancels it when the listener is back. */
+    /**
+     * When it is posted and cancelled: [OutageNotice]. "Access is off" that replaces a still showing
+     * "can't see notifications" (the user is switching access off and on, as advised) makes no sound.
+     */
     fun listenerDown(c: Context, noAccess: Boolean) = notify(c, PROBLEM_ID, NotificationCompat.Builder(c, CH_PROBLEMS)
         .setSmallIcon(R.drawable.ic_stat_alarm)
         .setContentTitle(if (noAccess) "Notification access for WakeOnNoti is off" else "WakeOnNoti can't see notifications")
         .setContentText("No alarm can fire until this is fixed. Tap to fix it.")
         .setContentIntent(openApp(c))
         .setAutoCancel(true)
+        .setOnlyAlertOnce(noAccess)
         .build())
 
     fun cancelListenerDown(c: Context) = c.getSystemService(NotificationManager::class.java).cancel(PROBLEM_ID)

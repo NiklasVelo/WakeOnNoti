@@ -174,7 +174,8 @@ still showing goes through your rules, if it is at most 30 minutes old; an older
 nothing (no alarm, no webhook), and the log names the rules it would have fired. What it cannot
 fix from inside the app:
 
-- **Notification access** turned off – the notification and the status card tell you.
+- **Notification access** turned off – you get a notification, once each time it is switched off,
+  and the status card says so for as long as it is off.
 - **Samsung**: One UI puts apps to sleep that you have not opened for a few days, and a
   sleeping app gets no notifications. *Settings → Battery → Background usage limits →
   Never sleeping apps → add WakeOnNoti*, and set *App info → Battery* to *Unrestricted*.
