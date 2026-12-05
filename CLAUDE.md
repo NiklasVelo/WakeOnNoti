@@ -424,6 +424,17 @@ Offline: `svc wifi disable` and `svc data disable`.
   - Verified on the emulator (2026-12-05, API 35, debug build, the clock set back by a day): cooldown
     and the 30 s ran out on time, the cooldown also across a killed process; an update and a restart
     replayed nothing old, a dropped listener still caught up. Across a reboot: unit tests only.
+  - #1434 verified on the emulator (2026-12-05, API 35, debug build, `umai_test` with `-read-only`, which
+    keeps its changes across `adb reboot` until the emulator ends). Listener cut off by
+    `disallow_listener`, clock set back a day, a "wake" post, `allow_listener`: it fired, "came while the
+    listener was disconnected"; the same with the process killed (`run-as kill -9`) and the clock set
+    back another day, where the earlier one, still showing a day "ahead", did not ring again. Clock set a
+    day ahead, stamp written, listener cut off, `adb reboot` (the clock comes back right, boot count
+    16 -> 17), a post, access back: all three posted since the boot went through the rules, the "wake"
+    one fired. Opening the app replaced `updateCheckedAt` with `updateChecked` [time, elapsed, 17].
+    Unit tests only: the repair backoff (repairs do not fail on the emulator) and the background check
+    itself (debug builds skip it). Read the app's log a few seconds after the event: it is written 3 s
+    after its first new entry.
 - **A title part is a repeat only as whole words of a longer one** (`NotiEvent.join`, task #1431): by
   letters alone the sender "Anna" vanished in the group "Annabell's party". The text is joined alike.
 - **Group summaries are skipped** - they repeat their children.
