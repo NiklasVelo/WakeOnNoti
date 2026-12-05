@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.niklasvelo.wakeonnoti.system.Notifications
 import io.github.niklasvelo.wakeonnoti.ui.AppTheme
+import io.github.niklasvelo.wakeonnoti.ui.Button
 import java.text.DateFormat
 import java.util.Date
 

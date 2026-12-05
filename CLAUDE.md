@@ -157,6 +157,32 @@ AutoAI task #1414 (2026-12-05), after the build had stood still since 0.1 (AGP 8
   Kotlin 2.5's unused-return-value check on the `runCatching { }` that swallow on purpose; material3's deprecated
   `Slider` overload (`RuleEditor`). `bundleOf`, deprecated in core-ktx 1.19, was replaced (`AlarmInfo.toBundle`).
 
+## Buttons and chips
+
+material3 1.5.0 (with the Compose BOM of #1414) draws an outlined button's text grey and its outline pale, unselected
+filter, assist and input chips with that pale outline, a segmented button's unselected parts transparent (they were
+`surface`: on the webhook's card the method row looked different) and buttons that are off in other greys. The old look
+is kept, as in AutoAI-App (Niklas there, inbox #2188; AutoAI carried that over to this app, Niklas did not decide it
+for WakeOnNoti), in a commit of its own that can be dropped alone.
+
+- **`ui/ButtonLook.kt` is the one place** that draws `Button`, `OutlinedButton`, `TextButton`, `FilterChip`,
+  `AssistChip`, `InputChip` and `SegmentedButton`: wrappers under material3's names with 1.3.1's values by colour role.
+  In package `ui` a plain call is the wrapper; another package imports it from `io.github.niklasvelo.wakeonnoti.ui`.
+  **Never import the library's** (`ButtonLookSourceTest` fails; an IDE offers it). A parameter a call needs and a
+  wrapper lacks goes in there.
+- **A colour of its own** (`colors = ButtonDefaults.textButtonColors(contentColor = error)`, the alarm's Stop) leaves
+  that button the library's grey while it is off: neither ever is.
+- Another outlined kind (`SuggestionChip`, `OutlinedIconButton`, `ElevatedButton`...) gets the new look too: wrap it
+  there before its first use.
+- **Compared pixel by pixel** (2026-12-05, `umai_test`, light theme, the same config and the same taps and swipes):
+  the build before the update, the update without the wrappers and with them; home, the rule editor in five
+  stretches (app and contact chips, both segmented rows, the alarm and webhook cards with a "Send test" that is off),
+  settings in three, the log with its filter chips. With the wrappers nothing differs but what changes by itself
+  (clock, "Listening since", log entries, one "Last repair" line) and text smoothing of 1-2 levels of 255. Without
+  them the chips, the webhook's method row, the log's filter chips and the settings' outlined buttons differ.
+  **The same swipe scrolls about 9 px less with Compose 1.13** than with 1.7: compare scrolled screens aligned.
+  Not compared: the dark theme, and a phone's own wallpaper colours.
+
 ## targetSdk 36
 
 AutoAI task #1414 (2026-12-05): Google Play takes new apps and updates only with targetSdk 36 since 2026-08-31 (35
