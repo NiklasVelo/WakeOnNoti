@@ -56,20 +56,32 @@ fun SettingsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val config by Store.config.collectAsState()
     val s = config.settings
-    var pendingImport by remember { mutableStateOf<Pair<String, Config>?>(null) }
+    val fromNewer by Store.fromNewer.collectAsState()
+    var pendingImport by remember { mutableStateOf<PendingImport?>(null) }
 
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         runCatching {
-            context.contentResolver.openOutputStream(uri)!!.use { it.write(Store.exportJson().toByteArray()) }
-        }.fold({ context.toast("Exported ${config.rules.size} rules") }, { context.toast("Export failed: ${it.message}") })
+            val export = Store.exportJson() ?: error("the newer version's file cannot be exported, update WakeOnNoti first")
+            context.contentResolver.openOutputStream(uri)!!.use { it.write(export.toByteArray()) }
+        }.fold(
+            { context.toast(if (fromNewer) "Exported the settings file as it is" else "Exported ${config.rules.size} rules") },
+            { context.toast("Export failed: ${it.message}") },
+        )
     }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
+        var newer = false
         runCatching {
             val text = context.contentResolver.openInputStream(uri)!!.use { it.readBytes().toString(Charsets.UTF_8) }
-            text to Config.fromJson(JSONObject(text))
-        }.fold({ pendingImport = it }, { context.toast("Not a WakeOnNoti settings file") })
+            val json = JSONObject(text)
+            newer = Config.isNewer(json)
+            PendingImport(text, Config.fromJson(json), newer)
+        }.fold({ pendingImport = it }, {
+            context.toast(
+                if (newer) "From a newer WakeOnNoti – update first to import it" else "Not a WakeOnNoti settings file"
+            )
+        })
     }
 
     Scaffold(
@@ -84,6 +96,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         ) {
             RulesLostCard()
+            FromNewerCard()
 
             SectionTitle("Status")
             StatusList()
@@ -142,11 +155,22 @@ fun SettingsScreen(onBack: () -> Unit) {
         }
     }
 
-    pendingImport?.let { (text, imported) ->
+    pendingImport?.let { (text, imported, newer) ->
         AlertDialog(
             onDismissRequest = { pendingImport = null },
             title = { Text("Import settings?") },
-            text = { Text("This replaces your ${config.rules.size} rules and all settings with the ${imported.rules.size} rules from the file.") },
+            text = {
+                Text(
+                    listOfNotNull(
+                        "This replaces your ${config.rules.size} rules and all settings with the " +
+                            "${imported.rules.size} rules from the file.",
+                        "The file is from a newer WakeOnNoti: what this version does not know is left out, so rules " +
+                            "may behave differently. Update first to keep everything.".takeIf { newer },
+                        ("Your current settings file is from a newer WakeOnNoti too: importing writes over it. " +
+                            "A copy stays inside the app.").takeIf { fromNewer },
+                    ).joinToString("\n\n")
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     val done = Store.importJson(text)
@@ -155,7 +179,9 @@ fun SettingsScreen(onBack: () -> Unit) {
                     pendingImport = null
                     val missing = done.rules.filter { Credentials.missing(it) }
                     context.toast(
-                        "Imported ${done.rules.size} rules" +
+                        // still from a newer version: that file could not be replaced
+                        if (Store.fromNewer.value) "Could not save – is the phone's storage full?"
+                        else "Imported ${done.rules.size} rules" +
                             if (missing.isEmpty()) "" else ". Enter the webhook passwords and tokens again in: " +
                                 missing.joinToString(", ") { "“${it.label}”" }
                     )
@@ -165,3 +191,6 @@ fun SettingsScreen(onBack: () -> Unit) {
         )
     }
 }
+
+/** A file chosen to import, read and waiting for the user's yes; [newer]: it is from a newer version. */
+private data class PendingImport(val text: String, val config: Config, val newer: Boolean)

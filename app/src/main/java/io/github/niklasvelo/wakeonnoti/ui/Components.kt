@@ -405,6 +405,77 @@ fun RulesLostCard() {
     }
 }
 
+// ------------------------------------------------------- from a newer version --
+
+private const val FROM_NEWER = "Settings from a newer WakeOnNoti"
+private const val FROM_NEWER_TEXT =
+    "The settings file was written by a newer version. It is left as it is: changes you make now are not " +
+        "saved, and rules may behave differently."
+
+/** Home: config.json is from a newer version (data/ConfigKeeper), so that nobody edits rules that will not be kept. */
+@Composable
+fun FromNewerHint(onOpen: () -> Unit) {
+    val fromNewer by Store.fromNewer.collectAsState()
+    if (!fromNewer) return
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Text(FROM_NEWER, style = MaterialTheme.typography.titleMedium)
+            Text("$FROM_NEWER_TEXT Update WakeOnNoti.", style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = onOpen) { Text("Open Settings") }
+        }
+    }
+}
+
+/** Settings: the same, with the way out for who stays on this version. */
+@Composable
+fun FromNewerCard() {
+    val context = LocalContext.current
+    val fromNewer by Store.fromNewer.collectAsState()
+    var confirm by remember { mutableStateOf(false) }
+    if (!fromNewer) return
+    Card(
+        Modifier.fillMaxWidth().padding(top = 8.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text(FROM_NEWER, style = MaterialTheme.typography.titleMedium)
+            Text(
+                "$FROM_NEWER_TEXT Update WakeOnNoti (below, under Updates) to get everything back. " +
+                    "Export gives you the file as it is.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            TextButton(onClick = { confirm = true }) { Text("Stay on this version") }
+        }
+    }
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text("Save in this version's format?") },
+            text = {
+                Text(
+                    "The settings are saved as this version reads them, and changes are kept again. What only the " +
+                        "newer version knows is left out, along with the webhook passwords and tokens only that used. " +
+                        "A copy of the file stays inside the app, but WakeOnNoti cannot bring it back by itself – " +
+                        "export first to keep one."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm = false
+                    if (Store.replace()) {
+                        KeepAliveService.sync(context)
+                        Notifications.cancelRulesUnreadable(context)
+                    } else {
+                        context.toast("Could not save – is the phone's storage full?")
+                    }
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
+        )
+    }
+}
+
 // ----------------------------------------------------------------- updates --
 
 @Composable

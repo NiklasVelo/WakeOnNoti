@@ -6,7 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Rule options in config.json and exports: "Skip ongoing notifications", picked contacts. */
+/** Rule options in config.json and exports: "Skip ongoing notifications", picked contacts. And the file's format. */
 class RuleJsonTest {
     @Test
     fun `a rule keeps the option through a save and an export`() {
@@ -133,5 +133,72 @@ class RuleJsonTest {
         val json = Config(rules = listOf(Rule())).toJson()
         assertEquals(1, json.getInt("format"))
         assertEquals(0, json.getJSONArray("rules").getJSONObject(0).getJSONArray("contacts").length())
+    }
+
+    // ------------------------------------------------------------------ the format --
+
+    private val everything = Config(
+        rules = listOf(
+            Rule(
+                id = "r", name = "All", enabled = false, apps = listOf("com.example.chat"),
+                contacts = listOf(max, RuleContact(name = "", numbers = listOf("+49 30*"))),
+                field = MatchField.TEXT, mode = MatchMode.REGEX, keywords = listOf("wake.*up"), excludes = listOf("test"),
+                caseSensitive = true, wholeWord = true, skipOngoing = true, cooldownSec = 90,
+                actions = listOf(
+                    RuleAction.Alarm(soundUri = "content://media/1", useSystemVolume = true, volume = 40, vibrate = false, autoStopMin = 0),
+                    RuleAction.Webhook(url = "https://example.org/hook", method = "PUT", headers = "Title: {title}", body = "{text}"),
+                ),
+            ),
+        ),
+        settings = Settings(keepAlive = true, logNotifications = false),
+    )
+
+    @Test
+    fun `everything survives a round trip through the file`() {
+        val file = JSONObject(everything.toJson().toString(2))
+
+        assertFalse(Config.isNewer(file))
+        assertEquals(everything, Config.fromJson(file))
+        assertEquals(file.toString(), Config.fromJson(file).toJson().toString())
+    }
+
+    @Test
+    fun `no format, format 1 and below are this version's`() {
+        listOf("""{}""", """{"format": null}""", """{"format": 1}""", """{"format": 0}""", """{"format": "1"}""", """{"format": 1.0}""")
+            .forEach { assertFalse(it, Config.isNewer(JSONObject(it))) }
+    }
+
+    @Test
+    fun `a higher format, or one that does not read as a number, is newer`() {
+        listOf(
+            """{"format": 2}""", """{"format": 1.5}""", """{"format": 99999999999}""", """{"format": "2"}""",
+            """{"format": "2.0-beta"}""", """{"format": ""}""", """{"format": true}""", """{"format": {"major": 2}}""",
+            """{"format": [1]}""",
+        ).forEach { assertTrue(it, Config.isNewer(JSONObject(it))) }
+    }
+
+    /**
+     * A version leaves a newer file alone only if that file's format says it is newer. So whoever adds
+     * a field, an action type or an enum value raises Config.FORMAT - and then these lists.
+     */
+    @Test
+    fun `what format 1 holds - anything more needs a higher format`() {
+        fun keys(o: JSONObject) = o.keys().asSequence().toSortedSet().joinToString(" ")
+        val file = everything.toJson()
+        val rule = file.getJSONArray("rules").getJSONObject(0)
+        val actions = rule.getJSONArray("actions")
+
+        assertEquals(1, Config.FORMAT)
+        assertEquals("format rules settings", keys(file))
+        assertEquals("keepAlive logNotifications", keys(file.getJSONObject("settings")))
+        assertEquals(
+            "actions apps caseSensitive contacts cooldownSec enabled excludes field id keywords mode name skipOngoing wholeWord",
+            keys(rule),
+        )
+        assertEquals("altName lookupKey name numbers", keys(rule.getJSONArray("contacts").getJSONObject(0)))
+        assertEquals("autoStopMin soundUri type useSystemVolume vibrate volume", keys(actions.getJSONObject(0)))
+        assertEquals("body headers method type url", keys(actions.getJSONObject(1)))
+        assertEquals("ANYWHERE TITLE TEXT", MatchField.entries.joinToString(" "))
+        assertEquals("ANY ALL REGEX", MatchMode.entries.joinToString(" "))
     }
 }

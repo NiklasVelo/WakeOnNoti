@@ -213,11 +213,29 @@ data class Settings(
 data class Config(val rules: List<Rule> = emptyList(), val settings: Settings = Settings()) {
     /** config.json and an export are the same thing. */
     fun toJson(): JSONObject = JSONObject()
-        .put("format", 1)
+        .put("format", FORMAT)
         .put("rules", JSONArray(rules.map { it.toJson() }))
         .put("settings", settings.toJson())
 
     companion object {
+        /**
+         * The format of config.json and exports that this version writes, and the newest it knows.
+         * It goes up with anything new that an older version would drop or misread (a field, an action
+         * type, an enum value): such a version then leaves the file as it is and says so ([isNewer]).
+         */
+        const val FORMAT = 1
+
+        /**
+         * Whether [o] says it is from a newer version. No "format" is 1. What does not read as a
+         * number up to [FORMAT] counts as newer: better a file left alone than one cut down.
+         * [fromJson] does not ask; it reads what it knows. Whoever writes afterwards has to.
+         */
+        fun isNewer(o: JSONObject): Boolean {
+            if (o.isNull("format")) return false
+            val format = o.opt("format")?.toString()?.toDoubleOrNull()
+            return format == null || !(format <= FORMAT)
+        }
+
         fun fromJson(o: JSONObject): Config {
             val rules = o.optJSONArray("rules")
                 ?: throw IllegalArgumentException("not a WakeOnNoti settings file (no rules)")

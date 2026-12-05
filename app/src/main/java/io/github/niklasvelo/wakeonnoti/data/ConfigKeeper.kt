@@ -27,6 +27,9 @@ interface Slot {
  *   marker the vault does not know (a backup restored on another phone) stays: that webhook is
  *   not sent until its password or token is entered again ([Loaded.missing]). The copies above
  *   stay on this phone, so they keep the values themselves.
+ * - A config.json from a newer version ([Config.isNewer]) is read as far as this one understands
+ *   it and then left alone ([fromNewer]): writing it back would cut it down to that. Only [replace],
+ *   on the user's say-so, writes over it, and copies it to [newerCopy] first.
  *
  * Not thread safe: [Store] calls [load] before anything else and the rest from one thread.
  */
@@ -36,6 +39,7 @@ class ConfigKeeper(
     private val setAside: Slot,
     private val broken: Slot,
     private val vault: Slot,
+    private val newerCopy: Slot,
 ) {
     class Problem(
         /**
@@ -53,7 +57,17 @@ class ConfigKeeper(
         val notice: String? = null,
         /** Rules with a webhook password or token this phone does not have ([Credentials.missing]). */
         val missing: List<Rule> = emptyList(),
+        /** [ConfigKeeper.fromNewer] as the load found it. */
+        val fromNewer: Boolean = false,
     )
+
+    /**
+     * config.json is from a newer version and still as that wrote it. While it is, nothing goes to
+     * it, to the vault (which would drop the tokens only the parts unknown here name) or to
+     * [lastGood]: [save] answers false.
+     */
+    var fromNewer = false
+        private set
 
     /** A state that could not be written to [setAside] yet. Until it is, [lastGood] stays as it is. */
     private var unwritten: Config? = null
@@ -64,6 +78,7 @@ class ConfigKeeper(
     /** Never throws. A config.json that cannot be read is left as it is. */
     fun load(): Loaded {
         secrets = readVault()
+        fromNewer = false
         val bytes = try {
             current.read()
         } catch (e: Exception) {
@@ -77,6 +92,8 @@ class ConfigKeeper(
         val stored: Config
         try {
             json = JSONObject(String(bytes, Charsets.UTF_8))
+            // before reading the rules: a newer format may be one this version cannot read at all
+            if (Config.isNewer(json)) return loadNewer(json)
             stored = Config.fromJson(json)
         } catch (e: Exception) {
             broken.write(withoutOldToken(bytes))
@@ -96,7 +113,18 @@ class ConfigKeeper(
         return Loaded(config, notice = notice, missing = config.rules.filter { Credentials.missing(it) })
     }
 
-    /** False: config.json could not be written. The last good state then stays too. */
+    /** A newer version's config.json, read as far as it goes. No cleaning up, no splitting, no copy: see [fromNewer]. */
+    private fun loadNewer(json: JSONObject): Loaded {
+        fromNewer = true
+        val config = runCatching { Credentials.reveal(Config.fromJson(json), secrets) }.getOrNull()
+            ?: return Loaded(Config(), Problem("it is from a newer version of WakeOnNoti, which this one cannot read"), fromNewer = true)
+        return Loaded(config, missing = config.rules.filter { Credentials.missing(it) }, fromNewer = true)
+    }
+
+    /**
+     * False: config.json was not written, because that failed or because it is from a newer version
+     * ([fromNewer]). The last good state then stays too.
+     */
     fun save(config: Config): Boolean {
         if (!writeCurrent(config)) return false
         keepAsGood(config)
@@ -104,10 +132,37 @@ class ConfigKeeper(
     }
 
     /**
+     * [save] on the user's say-so (an import, a restore, "use this version"): also over a config.json
+     * from a newer version. That one's bytes go to [newerCopy] first; without the copy nothing is
+     * written. False: config.json is as it was.
+     */
+    fun replace(config: Config): Boolean {
+        if (!fromNewer) return save(config)
+        val copied = runCatching { current.read().let { it == null || newerCopy.write(it) } }.getOrDefault(false)
+        if (!copied) return false
+        fromNewer = false
+        if (save(config)) return true
+        fromNewer = true
+        return false
+    }
+
+    /**
      * [config] as an export: its passwords and tokens only named, as in config.json. Only this
      * phone's vault fills them back in ([reveal]); anywhere else they are entered again.
      */
     fun export(config: Config): Config = Credentials.split(config, secrets).first
+
+    /**
+     * The text of an export file. Usually [export] of [config]. While config.json is from a newer
+     * version, that file as it is: it has an export's form, and only it holds everything. Null if
+     * that one cannot be given out: it cannot be read, or it holds a password or token written out.
+     */
+    fun exportText(config: Config): String? {
+        if (!fromNewer) return export(config).toJson().toString(2)
+        val text = runCatching { current.read()?.toString(Charsets.UTF_8) }.getOrNull() ?: return null
+        val known = runCatching { Config.fromJson(JSONObject(text)) }.getOrNull()
+        return text.takeUnless { known != null && Credentials.inline(known) }
+    }
 
     /** An imported [config] with what this phone knows filled in. */
     fun reveal(config: Config): Config = Credentials.reveal(config, secrets)
@@ -119,6 +174,8 @@ class ConfigKeeper(
      * no rule uses any more goes.
      */
     private fun writeCurrent(config: Config): Boolean {
+        // the one place config.json and the vault are written from
+        if (fromNewer) return false
         val (stored, used) = Credentials.split(config, secrets)
         val both = secrets + used
         if (both != secrets) {
@@ -140,7 +197,7 @@ class ConfigKeeper(
      */
     fun restore(): Config? {
         val before = restorable() ?: return null
-        if (!save(before)) return null
+        if (!replace(before)) return null
         drop()
         return before
     }
@@ -148,7 +205,7 @@ class ConfigKeeper(
     /**
      * The user does not want the state from before and goes on with [config]. Saved, or the next
      * start would find the same unreadable file and set the same state aside again.
-     * False: config.json could not be written.
+     * False: config.json was not written.
      */
     fun discard(config: Config): Boolean {
         drop()

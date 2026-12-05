@@ -72,7 +72,8 @@ the policy current at the time, these are from memory:
 
 - `data/` - `Model.kt` (Rule, RuleAction, Settings, JSON via org.json),
   `Store.kt` (filesDir/config.json, AtomicFile, single writer thread), `ConfigKeeper.kt` (reads and
-  writes it, the last good copy and what happens when it cannot be read; no Android, unit-tested),
+  writes it, the last good copy and what happens when it cannot be read or is from a newer version; no
+  Android, unit-tested),
   `AutoAiLeftovers.kt` (what 0.2.9 and older left behind, no Android in it, unit-tested),
   `Credentials.kt` (a webhook's passwords and tokens: the http:// warning, masking for logs, the markers
   in config.json and exports; no Android, unit-tested),
@@ -479,6 +480,24 @@ Offline: `svc wifi disable` and `svc data disable`.
   size, never its message: org.json quotes the whole file there, webhook tokens included. None of
   these copies is in Android's backup. Verified on the emulator (2026-12-05, API 35, debug build:
   cut-off and zero-byte file, start without an activity, notification tap, Restore, Discard).
+- **A config.json from a newer version is left alone (AutoAI task #1423).** Up to 0.4.1 `format`
+  was written and never read: a newer file was read, what was unknown dropped, and the next save
+  wrote it back cut down. Now `Config.isNewer` (none = 1; anything that is not a number up to
+  `Config.FORMAT` is newer) is asked before the rules are read, so a file this version cannot read at
+  all stays too.
+  - **Raise `Config.FORMAT` with anything an older version would drop or misread** (a field, an action
+    type, an enum value): the check sees nothing else. `RuleJsonTest` pins what format 1 holds.
+    `contacts` and `skipOngoing` came without a new format; 0.4.1 and older check nothing anyway.
+  - `ConfigKeeper.fromNewer` then writes nothing: not config.json, not the vault (it would drop the
+    tokens only the unknown parts name), not the last good state; `save` answers false. `replace` is
+    the one way over it and only the user asks for it (*Stay on this version*, import, restore): the
+    file's bytes go to `config.newer.json` first, no copy, no write. Nothing reads that copy.
+  - An export is then the file as it is (null if a token is written out in it). Importing a newer
+    file elsewhere is allowed, after the dialog says what is left out.
+  - No passing through of unknown fields instead: the JSON mapping is by hand, unknown action types
+    and enum values would still go, and `Credentials` would not see tokens in unknown places.
+  - Not checked: the format of the copies (lastgood, restore), of `secrets.json` and of the webhook
+    queue.
 - **AutoAI left in 0.3.0, and what 0.2.9 and older left behind goes at the first start.**
   Forwarding, AutoAI's inbox and its board moved to AutoAI's own phone app, in a private repo; their
   hard-won details are in its CLAUDE.md and in AutoAI's docs. Why the token had a vault

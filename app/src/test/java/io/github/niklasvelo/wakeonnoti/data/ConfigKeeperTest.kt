@@ -49,9 +49,10 @@ class ConfigKeeperTest {
     private val setAside = Disk()
     private val broken = Disk()
     private val vault = Disk()
+    private val newerCopy = Disk()
 
     /** A new one is a new start of the app: the files stay, the memory does not. */
-    private fun start() = ConfigKeeper(current, lastGood, setAside, broken, vault)
+    private fun start() = ConfigKeeper(current, lastGood, setAside, broken, vault, newerCopy)
 
     private val doorbell = Rule(id = "a", name = "Doorbell", keywords = listOf("ring"))
     private val mum = Rule(id = "b", name = "Mum", contacts = listOf(RuleContact("Mum", numbers = listOf("0171 1"))))
@@ -590,7 +591,7 @@ class ConfigKeeperTest {
         val imported = Config.fromJson(org.json.JSONObject(export))
         assertEquals(withTokens, keeper.reveal(imported))
 
-        val elsewhere = ConfigKeeper(Disk(), Disk(), Disk(), Disk(), Disk()).apply { load() }
+        val elsewhere = ConfigKeeper(Disk(), Disk(), Disk(), Disk(), Disk(), Disk()).apply { load() }
         val there = elsewhere.reveal(imported)
         assertEquals(listOf("Telegram", "Home"), there.rules.filter { Credentials.missing(it) }.map { it.name })
     }
@@ -625,5 +626,224 @@ class ConfigKeeperTest {
         val loaded = start().load()
         assertNull(loaded.problem)
         assertEquals(listOf("Telegram", "Home"), loaded.missing.map { it.name })
+    }
+
+    // ------------------------------------------------- the file's format --
+    /** What a later version might write: format 2, with things this one has never heard of. */
+    private val newerFile = """{"format": 2, "profiles": [{"name": "Night"}],
+        "rules": [{"id": "n", "name": "Night", "keywords": ["wake"], "quietHours": "22-6", "mode": "NONE_OF",
+            "actions": [{"type": "alarm", "volume": 40, "fadeInSec": 30},
+                {"type": "webhook", "url": "https://home.example/hook", "headers": "Authorization: Bearer {secret:known1}"},
+                {"type": "sms", "pin": "{secret:newer2}"}]}],
+        "settings": {"keepAlive": true, "theme": "dark"}}"""
+    private val newerVault = """{"format": 1, "secrets": {"known1": "made-up-value-one", "newer2": "made-up-value-two"}}"""
+
+    /** A phone where a newer version ran: its file, its vault, its last good state. */
+    private fun newer(content: String = newerFile) {
+        current.text = content
+        vault.text = newerVault
+        lastGood.text = content
+    }
+
+    private fun assertUntouched(content: String = newerFile) {
+        assertEquals(content, current.text)
+        assertEquals(newerVault, vault.text)
+        assertEquals(content, lastGood.text)
+        listOf(current, vault, lastGood, broken).forEach { assertEquals(0, it.writes) }
+    }
+
+    @Test
+    fun `a file without a format is format 1, read and saved as ever`() {
+        current.text = """{"rules": [{"id": "a", "name": "Doorbell", "keywords": ["ring"]}]}"""
+        val keeper = start()
+        val loaded = keeper.load()
+
+        assertFalse(loaded.fromNewer)
+        assertFalse(keeper.fromNewer)
+        assertEquals("Doorbell", loaded.config.rules.single().name)
+        assertTrue(keeper.save(two))
+        assertEquals(1, org.json.JSONObject(current.text!!).getInt("format"))
+        assertNull(newerCopy.bytes)
+    }
+
+    @Test
+    fun `a file of format 1 is read and saved as ever`() {
+        current.text = two.toJson().put("format", 1).toString()
+        val keeper = start()
+        val loaded = keeper.load()
+
+        assertFalse(loaded.fromNewer)
+        assertEquals(two, loaded.config)
+        assertTrue(keeper.save(onlyASwitch))
+        assertEquals(onlyASwitch, config(current))
+    }
+
+    @Test
+    fun `a newer file is read as far as it goes`() {
+        newer()
+        val keeper = start()
+        val loaded = keeper.load()
+
+        assertTrue(loaded.fromNewer)
+        assertTrue(keeper.fromNewer)
+        assertNull(loaded.problem)
+        assertNull(loaded.notice)
+        val rule = loaded.config.rules.single()
+        assertEquals("Night", rule.name)
+        assertEquals(listOf("wake"), rule.keywords)
+        assertEquals(
+            listOf(RuleAction.Alarm(volume = 40), RuleAction.Webhook(url = "https://home.example/hook", headers = "Authorization: Bearer made-up-value-one")),
+            rule.actions,
+        )
+        assertTrue(loaded.config.settings.keepAlive)
+        assertTrue(loaded.missing.isEmpty())
+    }
+
+    @Test
+    fun `nothing cuts a newer file down - not the start, not a save, not a later start`() {
+        newer()
+        repeat(2) {
+            val keeper = start()
+            val read = keeper.load().config
+            assertUntouched()
+
+            assertFalse(keeper.save(read))
+            assertFalse(keeper.save(read.copy(settings = Settings(logNotifications = false))))
+            assertFalse(keeper.save(Config()))
+            assertUntouched()
+        }
+        assertNull(newerCopy.bytes)
+        assertNull(setAside.bytes)
+    }
+
+    @Test
+    fun `a newer file is not cleaned up or split either`() {
+        // both would be done to a file of this version's format: an old setting, a token written out
+        val content = """{"format": 7, "rules": [{"id": "t", "actions": [{"type": "webhook",
+            "url": "https://api.telegram.org/bot$botToken/sendMessage"}]}], "settings": {"autoAiToken": "$token"}}"""
+        newer(content)
+
+        assertTrue(start().load().fromNewer)
+        assertUntouched(content)
+    }
+
+    @Test
+    fun `a newer file this version cannot read at all is reported and stays`() {
+        val content = """{"format": 2, "ruleSets": []}"""
+        newer(content)
+        val keeper = start()
+        val loaded = keeper.load()
+
+        assertTrue(loaded.fromNewer)
+        assertNotNull(loaded.problem)
+        assertEquals(Config(), loaded.config)
+        assertFalse(keeper.save(onlyASwitch))
+        assertFalse(keeper.discard(onlyASwitch))
+        assertUntouched(content)
+    }
+
+    @Test
+    fun `replacing a newer file on the user's say-so keeps a copy of it first`() {
+        newer()
+        val keeper = start()
+        val read = keeper.load().config
+
+        assertTrue(keeper.replace(read))
+        assertEquals(newerFile, newerCopy.text)
+        assertFalse(keeper.fromNewer)
+        assertEquals(1, org.json.JSONObject(current.text!!).getInt("format"))
+        // and from then on it is this version's file
+        assertTrue(keeper.save(two))
+        val next = start().load()
+        assertFalse(next.fromNewer)
+        assertEquals(two, next.config)
+        assertEquals(newerFile, newerCopy.text)
+    }
+
+    @Test
+    fun `without the copy a newer file is not replaced`() {
+        newer()
+        newerCopy.failWrites = true
+        val keeper = start().apply { load() }
+
+        assertFalse(keeper.replace(two))
+        assertTrue(keeper.fromNewer)
+        assertFalse(keeper.save(two))
+        assertUntouched()
+    }
+
+    @Test
+    fun `a replace that cannot write config_json leaves the file, and the lock`() {
+        newer()
+        val keeper = start().apply { load() }
+        current.failWrites = true
+
+        assertFalse(keeper.replace(two))
+        assertTrue(keeper.fromNewer)
+        assertEquals(newerFile, current.text)
+        // the tokens only the newer parts name are still there
+        assertTrue(vault.holds("made-up-value-two"))
+
+        current.failWrites = false
+        assertFalse(keeper.save(two))
+        assertEquals(newerFile, current.text)
+        assertTrue(keeper.replace(two))
+        assertEquals(two, config(current))
+    }
+
+    @Test
+    fun `replace is an ordinary save where there is no newer file`() {
+        assertTrue(start().replace(two))
+        assertEquals(two, config(current))
+        assertNull(newerCopy.bytes)
+    }
+
+    @Test
+    fun `a restore over a newer file keeps its copy, a discard leaves it`() {
+        damage()
+        start().load()  // sets the two rules aside
+        current.text = newerFile
+
+        val discarding = start().apply { load() }
+        val aside = setAside.bytes
+        assertFalse(discarding.discard(Config()))
+        assertEquals(newerFile, current.text)
+
+        setAside.bytes = aside
+        val restoring = start().apply { load() }
+        assertEquals(two, restoring.restore())
+        assertEquals(two, config(current))
+        assertEquals(newerFile, newerCopy.text)
+    }
+
+    @Test
+    fun `an export of a newer file is that file, with everything in it`() {
+        newer()
+        val keeper = start()
+        val read = keeper.load().config
+
+        assertEquals(newerFile, keeper.exportText(read))
+        assertEquals(newerFile, keeper.exportText(Config()))
+    }
+
+    @Test
+    fun `a newer file with a token written out is not given out`() {
+        newer("""{"format": 2, "rules": [{"id": "t", "actions": [{"type": "webhook",
+            "url": "https://api.telegram.org/bot$botToken/sendMessage"}]}]}""")
+        val keeper = start()
+
+        assertNull(keeper.exportText(keeper.load().config))
+    }
+
+    @Test
+    fun `an export of this version's file is in its format, without the tokens`() {
+        val keeper = start().apply { load() }
+        keeper.save(withTokens)
+        val export = keeper.exportText(withTokens)!!
+
+        assertFalse(export.contains(botToken))
+        assertFalse(export.contains(bearer))
+        assertFalse(Config.isNewer(org.json.JSONObject(export)))
+        assertEquals(withTokens, keeper.reveal(Config.fromJson(org.json.JSONObject(export))))
     }
 }

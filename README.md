@@ -66,6 +66,12 @@ with an **Install update** button, and your rules and settings are kept.
   rules are from anyone). The other way round does not work: a version before 0.4.0 does not know
   contacts and would fire such a rule for everyone; 0.4.0 knows typed whole numbers, but a prefix
   never fits there.
+- **Settings from a newer version** – a file that says it comes from a newer WakeOnNoti than the
+  one reading it is not cut down in silence. Importing one tells you first that what this version
+  does not know is left out. Should the app's own settings be from a newer version, they are read
+  as far as possible and **left as they are**: Home and *Settings* say so, changes are not saved,
+  and *Export* gives you the file as it is. Updating brings everything back; *Stay on this
+  version* (or an import) writes over it. Versions up to 0.4.1 do not check this.
 - **Webhook passwords and tokens stay on the phone** – neither the export nor Android's backup
   (nor the transfer to a new phone) carries them: where one was, the file says `{secret:…}`. This
   phone fills them back in when you import its own export; on another phone the rule says which

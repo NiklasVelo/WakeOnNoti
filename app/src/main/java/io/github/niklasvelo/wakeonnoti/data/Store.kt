@@ -41,6 +41,8 @@ object Store {
     const val BROKEN = "config.broken.json"
     /** The webhooks' passwords and tokens, which [FILE] only names. Never in Android's backup nor an export. */
     const val SECRETS = "secrets.json"
+    /** A [FILE] from a newer version as it was before the user had this one write over it. */
+    const val NEWER = "config.newer.json"
     private lateinit var keeper: ConfigKeeper
     lateinit var prefs: SharedPreferences
         private set
@@ -59,6 +61,7 @@ object Store {
     private val state = MutableStateFlow(Config())
     private val unreadableState = MutableStateFlow(false)
     private val restorableState = MutableStateFlow<Config?>(null)
+    private val fromNewerState = MutableStateFlow(false)
 
     val config: StateFlow<Config> = state
     val rules get() = state.value.rules
@@ -67,12 +70,14 @@ object Store {
     val unreadable: StateFlow<Boolean> = unreadableState
     /** The state from before [FILE] could not be read, kept across starts; null: none. */
     val restorable: StateFlow<Config?> = restorableState
+    /** [FILE] is from a newer version and left as it is: no change made here is kept ([ConfigKeeper.fromNewer]). */
+    val fromNewer: StateFlow<Boolean> = fromNewerState
 
     /** After EventLog.init: this reports there. Not through [io], nothing else is writing yet. */
     fun init(context: Context) {
         val dir = context.filesDir
         fun slot(name: String) = AtomicSlot(File(dir, name))
-        keeper = ConfigKeeper(slot(FILE), slot(LAST_GOOD), slot(SET_ASIDE), slot(BROKEN), slot(SECRETS))
+        keeper = ConfigKeeper(slot(FILE), slot(LAST_GOOD), slot(SET_ASIDE), slot(BROKEN), slot(SECRETS), slot(NEWER))
         prefs = context.getSharedPreferences("state", Context.MODE_PRIVATE)
         // Settings here is this package's own, hence the full name. Nothing worth failing a start over
         bootCount = runCatching {
@@ -81,9 +86,20 @@ object Store {
         val loaded = keeper.load()
         state.value = loaded.config
         restorableState.value = keeper.restorable()
+        fromNewerState.value = loaded.fromNewer
         loaded.notice?.let { EventLog.error(it) }
         loaded.problem?.let(::report)
+        if (loaded.fromNewer) reportNewer()
         reportMissing(loaded.missing)
+    }
+
+    private fun reportNewer() {
+        Log.w(TAG, "$FILE has a format newer than ${Config.FORMAT}: left as it is")
+        EventLog.error(
+            "Your settings are from a newer WakeOnNoti",
+            "$FILE was written by a newer version. It is left as it is, so changes made now are not saved. " +
+                "What this version does not know is ignored, so rules may behave differently. Update WakeOnNoti.",
+        )
     }
 
     private fun report(problem: ConfigKeeper.Problem) {
@@ -126,22 +142,49 @@ object Store {
 
     /**
      * The rules and settings as a file to keep: webhook passwords and tokens only named, as in
-     * [FILE]. Through [io], so that it comes after every save and sees what they kept.
+     * [FILE]. Through [io], so that it comes after every save and sees what they kept. While [FILE]
+     * is from a newer version it is that file; null if it cannot be given out ([ConfigKeeper.exportText]).
      */
-    fun exportJson(): String = io.submit(Callable { keeper.export(state.value) }).get().toJson().toString(2)
+    fun exportJson(): String? = io.submit(Callable { keeper.exportText(state.value) }).get()
 
     /**
      * Throws on anything that is not a settings export, before touching the current config.
      * Passwords and tokens this phone still has are filled in; [Config] says which are missing.
+     * It also replaces a [FILE] from a newer version ([replace]); [fromNewer] stays true if that failed.
+     * A file from a newer version is read as far as this one knows it: the screen asks before.
      */
     fun importJson(text: String): Config {
         val json = JSONObject(text)
         val parsed = Config.fromJson(json)
         val imported = io.submit(Callable { keeper.reveal(parsed) }).get()
-        update { imported }
+        if (fromNewerState.value) replace(imported) else update { imported }
         AutoAiLeftovers.notice(json)?.let { EventLog.error(it) }
+        if (Config.isNewer(json)) {
+            EventLog.error(
+                "Imported a file from a newer WakeOnNoti",
+                "What this version does not know was left out. The file you imported is unchanged: import it " +
+                    "again after updating.",
+            )
+        }
         reportMissing(imported.rules.filter { Credentials.missing(it) })
         return imported
+    }
+
+    /**
+     * The user's say-so over a [FILE] from a newer version: [config] takes its place, and a copy of
+     * it stays in [NEWER]. Waits for the write: false means it was not written, and [FILE] is as it was.
+     */
+    fun replace(config: Config = state.value): Boolean {
+        state.value = config
+        val written = io.submit(Callable { keeper.replace(config) }).get()
+        if (written) {
+            fromNewerState.value = false
+            unreadableState.value = false
+            EventLog.info("Replaced the settings file of a newer version", "A copy of it stays on this phone ($NEWER).")
+        } else {
+            EventLog.error("The settings file of a newer version could not be replaced", "It is as it was. Is the phone's storage full?")
+        }
+        return written
     }
 
     /**
@@ -153,6 +196,7 @@ object Store {
         state.value = before
         unreadableState.value = false
         restorableState.value = null
+        fromNewerState.value = false  // restoring replaces such a file too
         EventLog.info("Restored the last good state", "Rules: ${before.rules.size}")
         return true
     }
