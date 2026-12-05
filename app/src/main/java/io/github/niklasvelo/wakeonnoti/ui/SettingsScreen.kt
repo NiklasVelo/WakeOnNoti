@@ -39,7 +39,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.niklasvelo.wakeonnoti.BuildConfig
 import io.github.niklasvelo.wakeonnoti.data.Config
+import io.github.niklasvelo.wakeonnoti.data.Credentials
 import io.github.niklasvelo.wakeonnoti.data.Store
+import io.github.niklasvelo.wakeonnoti.engine.label
 import io.github.niklasvelo.wakeonnoti.system.Health
 import io.github.niklasvelo.wakeonnoti.system.ListenerDoctor
 import io.github.niklasvelo.wakeonnoti.system.KeepAliveService
@@ -109,7 +111,9 @@ fun SettingsScreen(onBack: () -> Unit) {
             SectionTitle("Backup")
             Text(
                 "Rules and settings survive in-app updates. Export a copy before reinstalling or moving to a new phone. " +
-                    "The file includes webhook URLs and headers – keep it private.",
+                    "Webhook passwords and tokens are left out, here and in Android's backup: this phone fills them " +
+                    "back in on import, another one asks for them again. The file still holds the rest of your " +
+                    "webhooks and the contacts in your rules – keep it private.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(8.dp))
@@ -145,11 +149,16 @@ fun SettingsScreen(onBack: () -> Unit) {
             text = { Text("This replaces your ${config.rules.size} rules and all settings with the ${imported.rules.size} rules from the file.") },
             confirmButton = {
                 TextButton(onClick = {
-                    Store.importJson(text)
+                    val done = Store.importJson(text)
                     KeepAliveService.sync(context)
                     Notifications.cancelRulesUnreadable(context)
                     pendingImport = null
-                    context.toast("Imported ${imported.rules.size} rules")
+                    val missing = done.rules.filter { Credentials.missing(it) }
+                    context.toast(
+                        "Imported ${done.rules.size} rules" +
+                            if (missing.isEmpty()) "" else ". Enter the webhook passwords and tokens again in: " +
+                                missing.joinToString(", ") { "“${it.label}”" }
+                    )
                 }) { Text("Replace") }
             },
             dismissButton = { TextButton(onClick = { pendingImport = null }) { Text("Cancel") } },

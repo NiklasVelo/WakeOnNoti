@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
 import io.github.niklasvelo.wakeonnoti.actions.Webhook
 import io.github.niklasvelo.wakeonnoti.alarm.SoundPreview
+import io.github.niklasvelo.wakeonnoti.data.Credentials
 import io.github.niklasvelo.wakeonnoti.data.MatchField
 import io.github.niklasvelo.wakeonnoti.data.MatchMode
 import io.github.niklasvelo.wakeonnoti.data.Rule
@@ -78,6 +79,13 @@ import io.github.niklasvelo.wakeonnoti.engine.label
 import kotlin.math.roundToInt
 
 private fun lines(text: String) = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+
+/** "a", "a and b", "a, b and c". */
+private fun listing(items: List<String>) =
+    if (items.size < 2) items.joinToString("") else items.dropLast(1).joinToString(", ") + " and " + items.last()
+
+/** The passwords and tokens [rule]'s webhooks would send over plain http://. */
+private fun inClear(rule: Rule) = rule.actions.filterIsInstance<RuleAction.Webhook>().flatMap { Credentials.inClear(it) }.distinct()
 
 /** What "Test" sends: as if the rule's first app, contact (or number) and keyword had posted it. */
 private fun sample(context: Context, r: Rule) =
@@ -102,6 +110,7 @@ fun RuleEditor(initial: Rule, isNew: Boolean, onClose: () -> Unit) {
     var cooldownText by remember { mutableStateOf(initial.cooldownSec.takeIf { it > 0 }?.toString().orEmpty()) }
     var confirmDiscard by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var confirmInClear by remember { mutableStateOf<List<String>>(emptyList()) }
 
     fun current() = rule.copy(
         name = rule.name.trim(),
@@ -111,8 +120,16 @@ fun RuleEditor(initial: Rule, isNew: Boolean, onClose: () -> Unit) {
     )
     val dirty = current() != initial
     fun close() = if (dirty) confirmDiscard = true else onClose()
-    fun save() {
-        Store.saveRule(current())
+    /** [anyway]: the user saw that a webhook sends a password or token over http://, and saves all the same. */
+    fun save(anyway: Boolean = false) {
+        val r = current()
+        // asked when a webhook changed, not at every save of a rule that has long been so
+        val clear = inClear(r)
+        if (!anyway && clear.isNotEmpty() && r.actions != initial.actions) {
+            confirmInClear = clear
+            return
+        }
+        Store.saveRule(r)
         onClose()
     }
     fun updateAction(i: Int, change: (RuleAction) -> RuleAction) {
@@ -268,6 +285,21 @@ fun RuleEditor(initial: Rule, isNew: Boolean, onClose: () -> Unit) {
             dismissButton = { TextButton(onClick = { confirmDiscard = false; onClose() }) { Text("Discard") } },
         )
     }
+    if (confirmInClear.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { confirmInClear = emptyList() },
+            title = { Text("Send it unencrypted?") },
+            text = {
+                Text(
+                    "This rule's webhook sends ${listing(confirmInClear)} over http://, unencrypted. Anyone between " +
+                        "this phone and the server – a public Wi-Fi, a router on the way – can read it and use it " +
+                        "themselves. Use https:// if the server offers it."
+                )
+            },
+            confirmButton = { TextButton(onClick = { confirmInClear = emptyList(); save(anyway = true) }) { Text("Save anyway") } },
+            dismissButton = { TextButton(onClick = { confirmInClear = emptyList() }) { Text("Back") } },
+        )
+    }
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -415,6 +447,22 @@ private fun WebhookFields(a: RuleAction.Webhook, rule: Rule, onChange: (RuleActi
         singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
         modifier = Modifier.fillMaxWidth(),
     )
+    val clear = Credentials.inClear(a)
+    if (clear.isNotEmpty()) {
+        Hint(
+            "Unencrypted: ${listing(clear)} would go over http://. Anyone between this phone and the server " +
+                "(a public Wi-Fi, a router on the way) can read it. Use https:// if the server offers it.",
+            error = true,
+        )
+    }
+    val missing = Credentials.missing(a)
+    if (missing) {
+        Hint(
+            "A password or token did not come along: backups and exports leave them out. Replace each " +
+                "{secret:…} with it – until then this webhook is not sent.",
+            error = true,
+        )
+    }
     Spacer(Modifier.height(8.dp))
     Segmented(Webhook.METHODS, Webhook.METHODS.indexOf(a.method).coerceAtLeast(0)) { onChange(a.copy(method = Webhook.METHODS[it])) }
     OutlinedTextField(
@@ -434,7 +482,7 @@ private fun WebhookFields(a: RuleAction.Webhook, rule: Rule, onChange: (RuleActi
         modifier = Modifier.padding(top = 4.dp),
     )
     TextButton(
-        enabled = a.url.startsWith("http"),
+        enabled = a.url.startsWith("http") && !missing,
         onClick = {
             Webhook.test(a, rule.label, sample(context, rule)) {
                 context.toast("Webhook: $it")

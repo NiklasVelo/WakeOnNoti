@@ -1,5 +1,6 @@
 package io.github.niklasvelo.wakeonnoti.actions
 
+import io.github.niklasvelo.wakeonnoti.data.Credentials
 import io.github.niklasvelo.wakeonnoti.data.EventLog
 import io.github.niklasvelo.wakeonnoti.data.LogKind
 import io.github.niklasvelo.wakeonnoti.data.RuleAction
@@ -21,14 +22,17 @@ object Webhook {
 
     /**
      * Fires [a] for [e]. It goes into [WebhookQueue], which sends it at once and, if it does not
-     * get through, again later, also after the app was closed or the phone restarted.
+     * get through, again later, also after the app was closed or the phone restarted. One with a
+     * password or token still to be entered is refused ([refuseMissing]) and never queued.
      */
     fun send(a: RuleAction.Webhook, rule: String, e: NotiEvent) {
+        if (refuseMissing(a, "Webhook for \"$rule\"")) return
         WebhookQueue.add(prepare(a, rule, e, System.currentTimeMillis()))
     }
 
     /** The editor's "Send test": one attempt, now, and [onResult] gets its result. Never retried. */
     fun test(a: RuleAction.Webhook, rule: String, e: NotiEvent, onResult: (String) -> Unit) {
+        if (refuseMissing(a, "Test webhook for \"$rule\"", onResult)) return
         tester.execute {
             val call = prepare(a, rule, e, System.currentTimeMillis())
             val attempt = WebhookQueue.attempt(call)
@@ -36,6 +40,20 @@ object Webhook {
             EventLog.add(if (ok) LogKind.INFO else LogKind.ERROR, "Test webhook for \"$rule\": ${attempt.result}", call.server)
             onResult(attempt.result)
         }
+    }
+
+    /**
+     * A password or token of [a] did not come along with a backup or an export: sending it would
+     * only show the server the marker. The log says so instead, under [title] and, as for every
+     * webhook, with the server only. True: refused.
+     */
+    private fun refuseMissing(a: RuleAction.Webhook, title: String, onResult: ((String) -> Unit)? = null): Boolean {
+        if (!Credentials.missing(a)) return false
+        val result = "not sent, its password or token is missing"
+        val why = "Backups and exports leave webhook passwords and tokens out. Open the rule and replace each {secret:…} with it."
+        EventLog.error("$title: $result", listOf(Delivery.server(a.url), why).filter { it.isNotEmpty() }.joinToString("\n"))
+        onResult?.invoke(result)
+        return true
     }
 
     /** The call as it goes out, and as the queue keeps it: placeholders filled, Content-Type set. */

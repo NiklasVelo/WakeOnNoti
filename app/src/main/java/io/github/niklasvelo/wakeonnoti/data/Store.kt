@@ -26,7 +26,8 @@ import java.util.concurrent.Executors
  *
  * [prefs] is this phone's own state (the doctor's memory, the update check). Android's
  * backup carries only [FILE] to a new phone, never [prefs] nor the copies of [FILE]
- * (res/xml/data_extraction_rules.xml, BackupRulesTest).
+ * (res/xml/data_extraction_rules.xml, BackupRulesTest), nor [SECRETS]: the webhooks'
+ * passwords and tokens, which [FILE] and exports only name ([Credentials]).
  */
 object Store {
     private const val TAG = "Store"
@@ -38,6 +39,8 @@ object Store {
     const val SET_ASIDE = "config.restore.json"
     /** A copy of a [FILE] that could not be read, for analysis. */
     const val BROKEN = "config.broken.json"
+    /** The webhooks' passwords and tokens, which [FILE] only names. Never in Android's backup nor an export. */
+    const val SECRETS = "secrets.json"
     private lateinit var keeper: ConfigKeeper
     lateinit var prefs: SharedPreferences
         private set
@@ -58,18 +61,20 @@ object Store {
     fun init(context: Context) {
         val dir = context.filesDir
         fun slot(name: String) = AtomicSlot(File(dir, name))
-        keeper = ConfigKeeper(slot(FILE), slot(LAST_GOOD), slot(SET_ASIDE), slot(BROKEN))
+        keeper = ConfigKeeper(slot(FILE), slot(LAST_GOOD), slot(SET_ASIDE), slot(BROKEN), slot(SECRETS))
         prefs = context.getSharedPreferences("state", Context.MODE_PRIVATE)
         val loaded = keeper.load()
         state.value = loaded.config
         restorableState.value = keeper.restorable()
         loaded.notice?.let { EventLog.error(it) }
         loaded.problem?.let(::report)
+        reportMissing(loaded.missing)
     }
 
     private fun report(problem: ConfigKeeper.Problem) {
         unreadableState.value = true
-        Log.e(TAG, "$FILE unreadable: ${problem.reason}", problem.cause)
+        // never the exception: org.json quotes the whole file in its message
+        Log.e(TAG, "$FILE unreadable: ${problem.reason}")
         val before = restorableState.value
         EventLog.error(
             "Your rules could not be loaded",
@@ -93,14 +98,34 @@ object Store {
 
     fun deleteRule(id: String) = update { c -> c.copy(rules = c.rules.filterNot { it.id == id }) }
 
-    fun exportJson(): String = state.value.toJson().toString(2)
+    /** Rules with a webhook password or token that did not come along: the log says which. */
+    private fun reportMissing(rules: List<Rule>) {
+        if (rules.isEmpty()) return
+        EventLog.error(
+            "Webhook passwords and tokens to enter again",
+            "Backups and exports leave them out, and this phone does not have them. Their webhooks are not " +
+                "sent until you open the rule and replace each {secret:…} with the password or token: " +
+                rules.joinToString(", ") { "\"${it.label}\"" } + ".",
+        )
+    }
 
-    /** Throws on anything that is not a settings export, before touching the current config. */
+    /**
+     * The rules and settings as a file to keep: webhook passwords and tokens only named, as in
+     * [FILE]. Through [io], so that it comes after every save and sees what they kept.
+     */
+    fun exportJson(): String = io.submit(Callable { keeper.export(state.value) }).get().toJson().toString(2)
+
+    /**
+     * Throws on anything that is not a settings export, before touching the current config.
+     * Passwords and tokens this phone still has are filled in; [Config] says which are missing.
+     */
     fun importJson(text: String): Config {
         val json = JSONObject(text)
-        val imported = Config.fromJson(json)
+        val parsed = Config.fromJson(json)
+        val imported = io.submit(Callable { keeper.reveal(parsed) }).get()
         update { imported }
         AutoAiLeftovers.notice(json)?.let { EventLog.error(it) }
+        reportMissing(imported.rules.filter { Credentials.missing(it) })
         return imported
     }
 

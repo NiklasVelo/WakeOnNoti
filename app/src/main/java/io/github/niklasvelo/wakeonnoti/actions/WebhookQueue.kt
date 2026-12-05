@@ -81,7 +81,7 @@ object WebhookQueue {
         val r = Http.request(call.url, call.method, call.headers.toMap(), call.body?.toByteArray(Charsets.UTF_8))
         Attempt.answer(r.code, r.retryAfter)
     } catch (e: Exception) {
-        Attempt.failed(e, call.url)
+        Attempt.failed(e, call)
     }
 
     /** Sends what is due, soon. Many calls in a row make one run. */
@@ -192,8 +192,9 @@ object WebhookQueue {
         return try {
             Outbox.fromJson(JSONObject(text))
         } catch (e: Exception) {
-            // no copy kept: it holds headers with tokens, and what it held cannot be sent anyway
-            Log.e(TAG, "queue unreadable, dropping it", e)
+            // no copy kept: it holds headers with tokens, and what it held cannot be sent anyway.
+            // Nor the exception in logcat: org.json quotes the whole file in its message
+            Log.e(TAG, "queue unreadable, dropping it (${e.javaClass.simpleName})")
             EventLog.error("Waiting webhooks lost", "The file of webhooks still to be sent could not be read.")
             file.delete()
             Outbox()

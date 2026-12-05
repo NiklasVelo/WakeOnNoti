@@ -2,6 +2,8 @@ package io.github.niklasvelo.wakeonnoti
 
 import io.github.niklasvelo.wakeonnoti.data.Store
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 import org.w3c.dom.Element
 import java.io.File
@@ -48,5 +50,15 @@ class BackupRulesTest {
         val rules = xml("res/xml/backup_rules.xml")
         assertEquals("full-backup-content", rules.tagName)
         assertEquals(onlyTheConfig, rules.rules())
+    }
+
+    /** Implied by the two above; spelled out, as it is the one file that must never leave the phone. */
+    @Test
+    fun `the webhooks' passwords and tokens are in no backup and no transfer`() {
+        val sections = xml("res/xml/data_extraction_rules.xml").children() + xml("res/xml/backup_rules.xml")
+        sections.forEach { section ->
+            assertFalse(section.tagName, section.rules().any { it.endsWith(":${Store.SECRETS}") })
+        }
+        assertNotEquals(Store.FILE, Store.SECRETS)
     }
 }

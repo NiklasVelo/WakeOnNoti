@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.niklasvelo.wakeonnoti.alarm.AlarmInfo
 import io.github.niklasvelo.wakeonnoti.alarm.AlarmService
+import io.github.niklasvelo.wakeonnoti.data.Credentials
 import io.github.niklasvelo.wakeonnoti.data.MatchField
 import io.github.niklasvelo.wakeonnoti.data.MatchMode
 import io.github.niklasvelo.wakeonnoti.data.Rule
@@ -134,6 +135,12 @@ private fun RuleCard(rule: Rule, onClick: () -> Unit, onToggle: (Boolean) -> Uni
                     summary(context, rule), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis,
                 )
+                if (Credentials.missing(rule)) {
+                    Text(
+                        "Webhook password or token missing – open the rule to enter it",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                    )
+                }
             }
             Spacer(Modifier.width(8.dp))
             Switch(rule.enabled, onToggle)

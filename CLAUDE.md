@@ -74,6 +74,8 @@ the policy current at the time, these are from memory:
   `Store.kt` (filesDir/config.json, AtomicFile, single writer thread), `ConfigKeeper.kt` (reads and
   writes it, the last good copy and what happens when it cannot be read; no Android, unit-tested),
   `AutoAiLeftovers.kt` (what 0.2.9 and older left behind, no Android in it, unit-tested),
+  `Credentials.kt` (a webhook's passwords and tokens: the http:// warning, masking for logs, the markers
+  in config.json and exports; no Android, unit-tested),
   `EventLog.kt` (filesDir/log.json, newest first, 200 entries).
 - `engine/` - `NotiEvent` (flattens a notification to title/text, plus its people and call signals;
   `ringing` decides whether a call is the caller calling, `callDetails()` is the call's log text),
@@ -132,6 +134,9 @@ holds from what only the tests and the build use.
 Unit tests: `gradlew testDebugUnitTest` (`app/src/test`, plain JVM). JUnit 4 and org.json
 are test-only dependencies; org.json is needed because the JVM sees only Android's stubs of it.
 Logic worth a test goes into a class without Android in it, like `AutoAiLeftovers`.
+A made-up token in a test is put together from parts (`"123456789:" + "AAHk..."`): this repo has
+GitHub's push protection on, which takes a Slack, Discord or Telegram token written in one piece
+for a real one and rejects the push, for every commit in it.
 
 Emulator `umai_test` (API 35) boots headless:
 `D:\Android\sdk\emulator\emulator -avd umai_test -no-window -no-audio`.
@@ -156,7 +161,8 @@ notifications, so an ongoing one needs another app: a few lines calling `setOngo
 locally (`scripts/phone_e2e/server.ps1` there sets test tokens and a temp folder), and give a rule
 a webhook to `http://10.0.2.2:18485/api/notify` with the header `X-AutoAI-Token: e2e-notify-token`
 (the emulator reaches the PC's 127.0.0.1 as `10.0.2.2`). The server answers 503 until the target
-device has polled once. Nothing touches the live instance, its memory or the real server.
+device has polled once. Nothing touches the live instance, its memory or the real server. The editor
+warns about that token going over http:// - rightly, and only a warning.
 
 **The webhook queue:** a few lines of Python's `http.server` on the PC that answer from a list
 (503, 429 with Retry-After, then 200) and log what came, reached as `http://10.0.2.2:<port>`. The
@@ -415,5 +421,43 @@ Offline: `svc wifi disable` and `svc data disable`.
   waited with 0 attempts, the job waiting for CONNECTIVITY, and went out within a second of the
   network coming back; a 404 was sent once and given up; the queue file was gone afterwards, the job
   cancelled, and `log.json` held none of the URL's path, query or the Authorization header.
+- **Webhook passwords and tokens never leave the phone (AutoAI task #1413).** config.json is the one
+  file Android's backup carries, so it holds them only as markers `{secret:<id>}`; the values are in
+  `secrets.json` (`ConfigKeeper`'s vault, in no backup rule, `BackupRulesTest`). The id is random, so
+  neither the backup nor an export says anything about the value; a value keeps its id from save to
+  save (looked up in the vault), the vault is written before config.json and keeps what the old
+  config.json names until the new one is written, then drops what no rule uses. lastgood/restore/broken
+  stay on the phone and hold the values themselves, so a restore after a loss brings them back.
+  - Why markers and not a second, clean file in the backup: Android filters a restore by the
+    *installed* app's rules, so a new file name would have made every backup taken before restore
+    nothing. Now an old backup (tokens written out) restores, and `ConfigKeeper.load` splits it at once,
+    as it does with a config.json from before; the same for an imported old export after its save.
+  - Export = config.json's form, so importing its own export on the same phone fills everything back
+    in (by id). Elsewhere, or once the token was changed since: the marker stays, the rule card and
+    the editor say so, the log says so at every start, and `Webhook.send` refuses (a server would only
+    see the marker). Device transfer carries no tokens either: one rule for all. Copies outside
+    Android's backup (root backup apps, maybe OEM transfer tools) copy secrets.json as they like.
+  - What counts (`Credentials.inUrl/inHeaders/inBody`): `user:password@`, a Telegram bot token, the
+    segment after `/key/` `/token/`, query values, headers and JSON/form fields *named* like a
+    credential (token, secret, passw, apikey, key, auth, ...: `isSecretName`), and any value that
+    *looks generated* (`looksLikeKey`: >= 12 letters and digits, both, a change between digit/capital/
+    small at least every third character, or hexadecimal from 16 on). Placeholders never count. Words
+    with a number ("myPhoneAlerts2024") and dates do not; an ntfy topic is a name, not a token.
+    Over-detection costs a re-entry after a restore, under-detection a token in the backup.
+  - Logs: up to 0.4.1 the webhook's log entry carried the rule's whole URL as its text, and error
+    messages as they came (Android's HttpURLConnection quotes a bad header value,
+    `MalformedURLException` the URL). With the queue (#1404) the log names the server only; the error
+    message is masked where it is made, `Attempt.failed(e, call)` (`PendingCall.mask`), so log,
+    logcat and the queue's `last` all get it masked. A refusal (`Webhook.send`/`test`) names the
+    server too. Neither config.json's nor the queue file's org.json exception goes to logcat: its
+    message is the whole file.
+  - The http:// warning (`inClear`) is shown under the URL and once more on save when the webhook
+    changed; it never blocks. Local servers (Home Assistant, AutoAI's test server) get it as well.
+  Verified on the emulator (2026-12-05, API 35, debug build, a second AVD): a config.json with a
+  Telegram bot token and a Bearer token split at the first start (lastgood keeps them), failed
+  webhooks and an old log entry with the token masked in log.json, nothing in logcat; `bmgr backupnow`
+  + `pm clear` + `bmgr restore 1 <pkg>` brought back config.json alone, without tokens; both rules then
+  showed the hint, their webhooks were refused with a log entry; a token typed in again (after the
+  http:// dialog) went to secrets.json only, and the unused marker left it.
 - **local.properties needs escaped backslashes** (`sdk.dir=D\:\\Android\\sdk`);
   an unescaped path fails with a German "Syntax für den Dateinamen" IOException.

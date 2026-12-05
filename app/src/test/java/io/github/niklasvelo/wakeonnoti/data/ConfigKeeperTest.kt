@@ -48,9 +48,10 @@ class ConfigKeeperTest {
     private val lastGood = Disk()
     private val setAside = Disk()
     private val broken = Disk()
+    private val vault = Disk()
 
     /** A new one is a new start of the app: the files stay, the memory does not. */
-    private fun start() = ConfigKeeper(current, lastGood, setAside, broken)
+    private fun start() = ConfigKeeper(current, lastGood, setAside, broken, vault)
 
     private val doorbell = Rule(id = "a", name = "Doorbell", keywords = listOf("ring"))
     private val mum = Rule(id = "b", name = "Mum", contacts = listOf(RuleContact("Mum", numbers = listOf("0171 1"))))
@@ -77,7 +78,7 @@ class ConfigKeeperTest {
         assertEquals(Config(), loaded.config)
         assertNull(loaded.problem)
         assertNull(keeper.restorable())
-        listOf(current, lastGood, setAside, broken).forEach { assertNull(it.bytes) }
+        listOf(current, lastGood, setAside, broken, vault).forEach { assertNull(it.bytes) }
     }
 
     @Test
@@ -424,5 +425,205 @@ class ConfigKeeperTest {
         assertTrue(broken.text!!.contains("webhook-secret"))
         assertFalse(problem.reason, problem.reason.contains("secret"))
         assertFalse(problem.reason, problem.reason.contains(token))
+    }
+
+    // ------------------------------- webhook passwords and tokens (the vault) --
+    // made-up tokens, put together from parts: GitHub's push protection rejects them in one piece
+    private val botToken = "123456789:" + "AAHk3vLq9xZ0" + "aBcDeFgHiJkLmNoPqRsTuVw"
+    private val bearer = listOf("ey" + "JhbGciOiJIUzI1NiJ9", "e30", "ZRrHA1JJJW8opsbCGfG_" + "HACGpVUMN_a9IV7pAx_Zmeo").joinToString(".")
+    private val telegram = Rule(
+        id = "t", name = "Telegram",
+        actions = listOf(RuleAction.Webhook(url = "https://api.telegram.org/bot$botToken/sendMessage?chat_id=42&text={text}", method = "GET")),
+    )
+    private val home = Rule(
+        id = "h", name = "Home",
+        actions = listOf(RuleAction.Alarm(), RuleAction.Webhook(url = "https://home.example/api/notify", headers = "Authorization: Bearer $bearer\nTitle: {title}")),
+    )
+    private val withTokens = Config(listOf(telegram, home, doorbell))
+
+    private fun Disk.holds(secret: String) = text?.contains(secret) == true
+
+    @Test
+    fun `config_json holds no password or token, the vault does, and a start puts them together`() {
+        assertTrue(start().save(withTokens))
+
+        assertFalse(current.holds(botToken))
+        assertFalse(current.holds(bearer))
+        assertTrue(current.holds("Authorization: Bearer {secret:"))
+        assertTrue(current.holds("Title: {title}"))
+        assertTrue(vault.holds(botToken))
+        assertTrue(vault.holds(bearer))
+
+        val loaded = start().load()
+        assertEquals(withTokens, loaded.config)
+        assertTrue(loaded.missing.isEmpty())
+    }
+
+    @Test
+    fun `the backup alone - config_json on a new phone - names the rules to fill in, and is not rewritten`() {
+        start().save(withTokens)
+        val backedUp = current.text
+        // a new phone: Android's backup brings config.json back, and nothing else
+        listOf(lastGood, setAside, broken, vault).forEach { it.bytes = null }
+        current.writes = 0
+
+        val loaded = start().load()
+
+        assertNull(loaded.problem)
+        assertEquals(listOf("Telegram", "Home"), loaded.missing.map { it.name })
+        assertEquals(3, loaded.config.rules.size)
+        assertTrue(Credentials.missing(loaded.config.rules[0]))
+        assertFalse(Credentials.missing(loaded.config.rules[2]))
+        assertEquals(0, current.writes)
+        assertEquals(backedUp, current.text)
+    }
+
+    @Test
+    fun `a password entered again on the new phone goes to the vault`() {
+        start().save(withTokens)
+        vault.bytes = null
+        lastGood.bytes = null
+        val keeper = start()
+        val restored = keeper.load().config
+        val fixed = restored.copy(rules = restored.rules.map { r -> if (r.id == "h") home else r })
+
+        assertTrue(keeper.save(fixed))
+        val again = start().load()
+        assertEquals(listOf("Telegram"), again.missing.map { it.name })
+        assertEquals(home, again.config.rules.single { it.id == "h" })
+    }
+
+    @Test
+    fun `a file from before the vault is split as it is read, and an old backup restored too`() {
+        current.text = withTokens.toJson().toString()
+        val loaded = start().load()
+
+        assertEquals(withTokens, loaded.config)
+        assertTrue(loaded.missing.isEmpty())
+        assertFalse(current.holds(botToken))
+        assertFalse(current.holds(bearer))
+        assertTrue(vault.holds(botToken))
+        // the copies on this phone keep the values themselves
+        assertTrue(lastGood.holds(botToken))
+        assertEquals(withTokens, start().load().config)
+    }
+
+    @Test
+    fun `a file from before the vault that cannot be split now is split at the next start`() {
+        current.text = withTokens.toJson().toString()
+        vault.failWrites = true
+        assertEquals(withTokens, start().load().config)
+        assertTrue(current.holds(botToken))
+
+        vault.failWrites = false
+        start().load()
+        assertFalse(current.holds(botToken))
+        assertEquals(withTokens, start().load().config)
+    }
+
+    @Test
+    fun `a vault that cannot be written fails the save and leaves config_json as it was`() {
+        val keeper = start()
+        keeper.save(Config(listOf(doorbell)))
+        val before = current.text
+        vault.failWrites = true
+
+        assertFalse(keeper.save(withTokens))
+        assertEquals(before, current.text)
+        assertEquals(Config(listOf(doorbell)), config(lastGood))
+    }
+
+    @Test
+    fun `a save of the same tokens writes the vault once and keeps the markers`() {
+        val keeper = start()
+        keeper.save(withTokens)
+        val file = current.text
+        keeper.save(withTokens.copy(settings = Settings(keepAlive = true)))
+        start().load()
+
+        assertEquals(1, vault.writes)
+        fun rules(text: String?) = org.json.JSONObject(text!!).getJSONArray("rules").toString()
+        assertEquals(rules(file), rules(current.text))
+    }
+
+    @Test
+    fun `a changed token stays in the vault until the file naming it is replaced, not longer`() {
+        val keeper = start()
+        keeper.save(Config(listOf(telegram)))
+        val newToken = "987654321:" + "BBGq8wPz7yX1" + "cDeFgHiJkLmNoPqRsTuVwXy"
+        val changed = telegram.copy(actions = listOf(RuleAction.Webhook(url = "https://api.telegram.org/bot$newToken/sendMessage")))
+
+        // as if the phone died right after the vault was written: the old config.json still finds its token
+        current.failWrites = true
+        assertFalse(keeper.save(Config(listOf(changed))))
+        assertTrue(vault.holds(botToken))
+        assertTrue(vault.holds(newToken))
+        assertEquals(Config(listOf(telegram)), start().load().config)
+
+        current.failWrites = false
+        start().apply { load() }.save(Config(listOf(changed)))
+        assertFalse(vault.holds(botToken))
+        assertEquals(Config(listOf(changed)), start().load().config)
+    }
+
+    @Test
+    fun `a deleted rule takes its token out of the vault`() {
+        val keeper = start()
+        keeper.save(withTokens)
+        keeper.save(Config(listOf(home, doorbell)))
+
+        assertFalse(vault.holds(botToken))
+        assertTrue(vault.holds(bearer))
+    }
+
+    @Test
+    fun `an export names the tokens, this phone fills them back in, another one cannot`() {
+        val keeper = start().apply { load() }
+        keeper.save(withTokens)
+        val export = keeper.export(withTokens).toJson().toString()
+
+        assertFalse(export.contains(botToken))
+        assertFalse(export.contains(bearer))
+        // an export holds the rest of the webhook as it was
+        assertTrue(export.contains("chat_id=42"))
+
+        val imported = Config.fromJson(org.json.JSONObject(export))
+        assertEquals(withTokens, keeper.reveal(imported))
+
+        val elsewhere = ConfigKeeper(Disk(), Disk(), Disk(), Disk(), Disk()).apply { load() }
+        val there = elsewhere.reveal(imported)
+        assertEquals(listOf("Telegram", "Home"), there.rules.filter { Credentials.missing(it) }.map { it.name })
+    }
+
+    @Test
+    fun `an export of a token not saved yet names it with a marker that fills in nowhere`() {
+        val keeper = start().apply { load() }
+        val export = keeper.export(Config(listOf(telegram)))
+
+        assertFalse(export.toJson().toString().contains(botToken))
+        assertTrue(Credentials.missing(keeper.reveal(export).rules.single()))
+        assertNull(vault.bytes)
+    }
+
+    @Test
+    fun `a restore after a loss brings the tokens back`() {
+        start().save(withTokens)
+        current.text = damaged
+        val keeper = start().apply { load() }
+        keeper.save(onlyASwitch)
+
+        assertEquals(withTokens, keeper.restore())
+        assertFalse(current.holds(botToken))
+        assertEquals(withTokens, start().load().config)
+    }
+
+    @Test
+    fun `a vault that does not read leaves the markers, as on a new phone`() {
+        start().save(withTokens)
+        vault.text = "{ not json"
+
+        val loaded = start().load()
+        assertNull(loaded.problem)
+        assertEquals(listOf("Telegram", "Home"), loaded.missing.map { it.name })
     }
 }

@@ -44,7 +44,8 @@ with an **Install update** button, and your rules and settings are kept.
     back afterwards
   - **Webhook** – GET/POST/PUT to any URL with your own headers and body;
     `{rule} {app} {package} {title} {text} {time}` are filled in. One that does not get through
-    is sent again later, for up to 24 hours ([delivery](#webhook-examples))
+    is sent again later, for up to 24 hours ([delivery](#webhook-examples)). The editor warns (and
+    asks once more when you save) if a password or token would go over plain `http://`
 - **Log** – every incoming notification (kept only on the phone) and every rule that
   fired. A call also lists what its notification carried and what each rule made of it. Tap an
   entry to see all of it, long-press to copy it, *+ Rule* builds a rule from a notification.
@@ -61,6 +62,15 @@ with an **Install update** button, and your rules and settings are kept.
   rules are from anyone). The other way round does not work: a version before 0.4.0 does not know
   contacts and would fire such a rule for everyone; 0.4.0 knows typed whole numbers, but a prefix
   never fits there.
+- **Webhook passwords and tokens stay on the phone** – neither the export nor Android's backup
+  (nor the transfer to a new phone) carries them: where one was, the file says `{secret:…}`. This
+  phone fills them back in when you import its own export; on another phone the rule says which
+  webhook needs its password or token again, and that webhook is not sent until you enter it.
+  What counts: the password in `user:password@`, a Telegram bot token, the part after `/key/` or
+  `/token/`, a query value like `?token=` or `?api_key=`, the `Authorization` header (after
+  `Bearer` / `Basic`) and any header named like a token or key, JSON or form values named like
+  `password` or `token`, and any long generated-looking value (Discord's, Slack's or Home
+  Assistant's webhook keys). An older version importing such a file sends `{secret:…}` as it is.
 
 For chat apps only the *newest* message is matched, and a notification that is merely
 updated in place (same content) does not fire again – so one "wake up" rings once, not on
@@ -200,13 +210,15 @@ Android does not follow, such as from `http://` to `https://` (use the address i
 server that is down gets one call at a time; the others wait and follow oldest first once it is
 back. A webhook is dropped after 24 hours, and the oldest also makes room when 100 are waiting; the
 log says so. The log shows only the server (`https://host:port`), never the rest of the URL, the
-headers or the body. A server that answered too late may get a call twice. *Send test* in the
+headers or the body, and an error message that quotes a password or token shows `***` instead. A
+server that answered too late may get a call twice. *Send test* in the
 editor tries once, right away, and only shows the result.
 
 ## Privacy
 
 Nothing leaves the phone unless one of *your* rules sends it (webhook). The log and the
-settings live in the app's private storage. A contact you pick into a rule (its name, the
+settings live in the app's private storage. Webhook passwords and tokens are kept apart from the
+rest and never go into an export or Android's backup, nor into the log. A contact you pick into a rule (its name, the
 number you picked and Android's key for it) is part of that rule, so it is also in your exports
 and in Android's backup of the rules. WakeOnNoti cannot read any other contact. Webhooks still
 waiting to be sent are kept in the app's private storage, outside Android's backup, until they got

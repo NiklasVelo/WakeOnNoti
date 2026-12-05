@@ -1,6 +1,8 @@
 package io.github.niklasvelo.wakeonnoti.actions
 
+import io.github.niklasvelo.wakeonnoti.data.Credentials
 import io.github.niklasvelo.wakeonnoti.data.LogKind
+import io.github.niklasvelo.wakeonnoti.data.RuleAction
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -36,6 +38,15 @@ internal data class PendingCall(
 ) {
     /** Where it goes, without path, query or user info: all the log ever shows of the URL. */
     val server get() = Delivery.server(url)
+
+    /**
+     * [text], an error message about this call, without any password or token of its URL or headers
+     * that it quotes by itself (Android names the value of a header it refuses). The body is left
+     * out: no message quotes it, and it holds a whole notification.
+     */
+    fun mask(text: String) = Credentials.scrub(
+        text, RuleAction.Webhook(url = url, headers = headers.joinToString("\n") { (k, v) -> "$k: $v" }, body = ""),
+    )
 
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
@@ -77,7 +88,7 @@ internal class Attempt private constructor(
     val code: Int?,
     /** The answer's Retry-After header, as sent. */
     val retryAfter: String?,
-    /** Why no answer came. Holds no URL beyond its server. */
+    /** Why no answer came. Holds no URL beyond its server, nor a password or token ([PendingCall.mask]). */
     val error: String?,
     /** No answer, and one may come next time (no connection, a timeout). */
     private val transient: Boolean,
@@ -93,13 +104,17 @@ internal class Attempt private constructor(
     companion object {
         fun answer(code: Int, retryAfter: String? = null) = Attempt(code, retryAfter, null, false)
 
+        /** [failed] for [call]: what it says holds none of the call's passwords and tokens either. */
+        fun failed(e: Exception, call: PendingCall) = failed(e, call.url, call::mask)
+
         /**
          * An attempt that threw. Input and output errors are worth another try, all but those that
          * say the call itself is wrong: a URL that does not parse, a redirect loop. Anything else
          * (a ftp:// URL, a header Android refuses) would fail the same way again.
          */
-        fun failed(e: Exception, url: String): Attempt {
-            val why = Delivery.hideUrls(e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName, url)
+        fun failed(e: Exception, url: String, mask: (String) -> String = { it }): Attempt {
+            // first the URLs cut to their server, then what is left of a password or token
+            val why = mask(Delivery.hideUrls(e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName, url))
             val transient = e is IOException && e !is MalformedURLException && e !is ProtocolException &&
                 e !is UnknownServiceException
             return Attempt(null, null, why, transient)
