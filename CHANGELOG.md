@@ -8,6 +8,21 @@ AutoAI, named below, is an AI advisor app that is still in closed beta.
 
 ## Unreleased
 
+- Was ankam, während der Benachrichtigungs-Listener getrennt war, läuft nach dem Wiederverbinden durch deine Regeln (wenn es höchstens 30 Minuten alt ist und noch angezeigt wird). Abklingzeiten gelten auch nach einem Neustart der App.
+- Webhooks, die nicht ankommen, werden gespeichert und bis zu 24 Stunden lang erneut gesendet. Umgeleitete POST/PUT-Webhooks schlagen jetzt mit Hinweis im Log fehl, statt ohne Inhalt als zugestellt zu gelten.
+- Passwörter und Tokens von Webhooks bleiben auf dem Handy: nicht in Exporten, im Android-Backup oder im Log. Vor http:// gibt es eine Warnung.
+- Eine unlesbare Einstellungsdatei wird gemeldet, die letzten guten Regeln lassen sich wiederherstellen. Einstellungen einer neueren Version werden nicht beschnitten.
+- Weckt Android den Alarm nicht, klingelt eine Ersatz-Benachrichtigung statt eines App-Absturzes. Lange Alarme halten das Handy bis zu 12 Stunden wach.
+- Die Statusliste warnt, wenn "Nicht stören" den Alarm stumm schaltet, und zeigt, ob der Keep-alive-Dienst wirklich läuft. Ein verlorener Listener wird zuverlässiger repariert; abgeschalteter Benachrichtigungszugriff wird nur einmal gemeldet.
+- Eine Benachrichtigung, die bleibt und sich ständig ändert (Musik, Navigation), ist nur noch ein Eintrag im Log und verdrängt nichts mehr. Das Log wird deutlich seltener geschrieben.
+- Ein Regex, der länger als eine Sekunde braucht, gilt als kein Treffer, statt die App einzufrieren. Zurückgestellte Uhr hält Abklingzeiten, Reparaturen und Update-Prüfungen nicht mehr auf.
+- Updates: Das Hängen bei "Wird installiert" ist behoben. Ab Android 12 installieren Updates nach diesem ohne Android-Rückfrage (die App schließt sich, eine Benachrichtigung meldet das Update). Ein Update wird nur über https mit passender Prüfsumme installiert.
+- Für Android 16 gebaut. Zwei neue Berechtigungen, die Android ohne Nachfrage erteilt: Netzwerkstatus (für wartende Webhooks) und Updaten ohne Rückfrage.
+
+## Details of the next release
+
+(The English entries below say the same in more detail; the note above is what the app shows.)
+
 Alarms, rules and webhooks:
 - What came while the notification listener was disconnected goes through your rules once it is
   back, if it still shows and is at most 30 minutes old. The log says what was too old.
