@@ -125,6 +125,37 @@ class UpdaterTest {
     }
 
     @Test
+    fun `a manifest of the release server, its file beside it, its extra fields left alone`() {
+        // what AutoAI's release server signs and serves (autoai-release-v2, AutoAI task #1741): no url, the file
+        // named with its version, next to the manifest of its app and channel
+        val server = "https://release.gartronis.de/wakeonnoti/stable/manifest.json"
+        val release = Updater.parseManifest(
+            """
+            {"format": "autoai-release-v2", "app": "wakeonnoti", "channel": "stable", "version": "0.4.2",
+             "file": "wakeonnoti-0.4.2.apk", "sha256": "6A3E6BAB92B92CC874DD676167F02F9228D9825498CEB8BCF218A4E83277E757",
+             "size": 1300000, "released_at": "2026-12-20T10:00:00Z", "notes": "", "rev": "0123456789abcdef0123456789abcdef01234567",
+             "sig": "MEUCIQ", "kid": "a5bda9b1", "signed_at": "2026-12-20T10:00:00Z",
+             "cert_sha256": "6a3e6bab92b92cc874dd676167f02f9228d9825498ceb8bcf218a4e83277e757",
+             "built_sha256": "00"}
+            """,
+            server,
+        )
+        assertEquals("0.4.2", release.version)
+        assertEquals(listOf("https://release.gartronis.de/wakeonnoti/stable/wakeonnoti-0.4.2.apk"), release.urls)
+        assertEquals("6a3e6bab92b92cc874dd676167f02f9228d9825498ceb8bcf218a4e83277e757", release.sha256)
+        assertEquals(1_300_000L, release.size)
+    }
+
+    @Test
+    fun `the bridge manifest on GitHub sends an old app to the release server's file`() {
+        // the one commit of release/version.json that hands installs of 0.4.1 and older over (README, "Releases
+        // from the release server"): its url is the release server's file, which they take as any mirror
+        val file = "https://release.gartronis.de/wakeonnoti/stable/wakeonnoti-0.4.2.apk"
+        val release = read("""{"version": "0.4.2", "file": "WakeOnNoti.apk", "url": "$file", "urls": ["$file"]}""")
+        assertEquals(listOf(file), release.urls)
+    }
+
+    @Test
     fun `what a manifest leaves out is empty`() {
         val release = read("""{"version": "0.4.2", "url": "$raw"}""")
         assertEquals("", release.sha256)

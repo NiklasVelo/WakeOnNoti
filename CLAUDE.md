@@ -49,6 +49,32 @@ to a public hub channel later is a one-line change of UPDATE_MANIFEST_URL.
 again - users would have to uninstall and lose their rules. Never publish a
 debug-signed build; the script checks the certificate (`CN=WakeOnNoti`).
 
+## Releases from the release server (prepared, AutoAI task #1741)
+
+The owner's plan: every app is built, signed and published by AutoAI's own release server
+(`release.gartronis.de`), not the PC. Prepared here, **not switched on**: `scripts/publish.ps1` stays the way until the
+first release from that server. What the build offers for it:
+
+- `-PunsignedRelease=true`: the release APK comes out unsigned (`app-release-unsigned.apk`); the release server signs
+  it afterwards with **the same keystore** (copied there once by the owner; certificate SHA-256
+  `6a3e6bab92b92cc874dd676167f02f9228d9825498ceb8bcf218a4e83277e757`, the one of 0.3.0 to 0.4.1). A new key would
+  strand every install; a key rotation (v3) does not help below Android 9, and minSdk is 26.
+- `-Pwakeonnoti.updateManifestUrl=https://...json`: where the app looks for updates (default GitHub's
+  `release/version.json`, as before). The release server's recipe sets its own manifest. The updater reads that
+  manifest unchanged: `file` lies next to it, the other fields (`format`, `app`, `sig`, `kid`, `cert_sha256`, ...) are
+  ignored (`UpdaterTest`).
+- **The bridge**: the first release the server makes (0.4.2) asks the release server. Then ONE commit of
+  `release/version.json` on GitHub names 0.4.2 with `url`/`urls` = the release server's file and its sha256/size, so
+  every install up to 0.4.1 takes it from there and asks the release server from then on. Nothing else on GitHub is
+  needed after that.
+- The release server needs an IPv6 address: the GitHub raw host is first in `urls` precisely because github.com has
+  none (see Hard-won details).
+- Not yet: checking the manifest's own signature (`autoai-release-v2`) in the app; it needs the release server's
+  public key for this app, which does not exist yet.
+
+Built and tested on Linux (AutoAI's server, JDK 17, Android SDK 37.1): `:app:testDebugUnitTest --rerun :app:lintDebug`
+616 tests green, and `:app:assembleRelease -PunsignedRelease=true` builds.
+
 ## Play Store release (planned, decided 2026-10-29)
 
 Goal: an install without the Play Protect block (see Hard-won details) and the easiest

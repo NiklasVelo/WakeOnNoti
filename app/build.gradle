@@ -21,6 +21,17 @@ if (secretsFile.isFile()) {
     }
 }
 
+// The release server (AutoAI task #1741) builds on Linux without any key: `-PunsignedRelease=true` leaves the release APK
+// unsigned (app-release-unsigned.apk), and the release server signs it afterwards with the same keystore, which only it holds.
+def unsignedRelease = (findProperty('unsignedRelease') ?: 'false').toString() == 'true'
+// Where the app looks for updates: GitHub until the bridge release; the release server's recipe names its own manifest with
+// -Pwakeonnoti.updateManifestUrl=... (docs: README, "Releases from the release server").
+def updateManifestUrl = (findProperty('wakeonnoti.updateManifestUrl') ?:
+        'https://raw.githubusercontent.com/NiklasVelo/WakeOnNoti/main/release/version.json').toString()
+if (!(updateManifestUrl ==~ /https:\/\/[A-Za-z0-9.\/_-]+\.json/)) {
+    throw new GradleException("wakeonnoti.updateManifestUrl ${updateManifestUrl} is no https address of a .json")
+}
+
 // VERSION (repo root) is the single source; scripts/publish.ps1 bumps it.
 // versionCode must be a monotonic int: 0.1.0 -> 100, 1.2.3 -> 10203
 def appVersion = new File(rootDir, "VERSION").text.trim()
@@ -65,14 +76,13 @@ android {
         versionCode appVersionCode
         versionName appVersion
         // the update channel: the repo itself carries the newest APK + this manifest
-        buildConfigField "String", "UPDATE_MANIFEST_URL",
-                "\"https://raw.githubusercontent.com/NiklasVelo/WakeOnNoti/main/release/version.json\""
+        buildConfigField "String", "UPDATE_MANIFEST_URL", "\"${updateManifestUrl}\""
         buildConfigField "String", "REPO_URL", "\"https://github.com/NiklasVelo/WakeOnNoti\""
     }
 
     buildTypes {
         release {
-            signingConfig signingConfigs.release
+            signingConfig unsignedRelease ? null : signingConfigs.release
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
