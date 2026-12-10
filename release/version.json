@@ -1,13 +1,12 @@
 {
-    "version":  "0.4.1",
-    "file":  "WakeOnNoti.apk",
-    "url":  "https://raw.githubusercontent.com/NiklasVelo/WakeOnNoti/c6dd288553763bdea3aa051d55233c568d2c2259/release/WakeOnNoti.apk",
+    "version":  "0.4.2",
+    "file":  "wakeonnoti-0.4.2.apk",
+    "url":  "https://release.gartronis.de/wakeonnoti/stable/wakeonnoti-0.4.2.apk",
     "urls":  [
-                 "https://raw.githubusercontent.com/NiklasVelo/WakeOnNoti/c6dd288553763bdea3aa051d55233c568d2c2259/release/WakeOnNoti.apk",
-                 "https://github.com/NiklasVelo/WakeOnNoti/releases/download/v0.4.1/WakeOnNoti-0.4.1.apk"
+                 "https://release.gartronis.de/wakeonnoti/stable/wakeonnoti-0.4.2.apk"
              ],
-    "sha256":  "5728fba5b5a8dca1c81aa1c8576bd90791c43195762ab380e78ebf71f2309db1",
-    "size":  1267507,
-    "notes":  "WakeOnNoti 0.4.1",
-    "released_at":  "2026-12-01T20:59:01Z"
+    "sha256":  "3da07fe456ae0a7ffa62f01d0324bda2aa3a8c968f4beb7691606cf3a80f9ed1",
+    "size":  1568502,
+    "notes":  "WakeOnNoti 0.4.2",
+    "released_at":  "2026-12-10T21:59:37Z"
 }
