@@ -8,6 +8,8 @@ AutoAI, named below, is an AI advisor app that is still in closed beta.
 
 ## Unreleased
 
+## 0.4.2 - 2026-12-10
+
 - Was ankam, während der Benachrichtigungs-Listener getrennt war, läuft nach dem Wiederverbinden durch deine Regeln (wenn es höchstens 30 Minuten alt ist und noch angezeigt wird). Abklingzeiten gelten auch nach einem Neustart der App.
 - Webhooks, die nicht ankommen, werden gespeichert und bis zu 24 Stunden lang erneut gesendet. Umgeleitete POST/PUT-Webhooks schlagen jetzt mit Hinweis im Log fehl, statt ohne Inhalt als zugestellt zu gelten.
 - Passwörter und Tokens von Webhooks bleiben auf dem Handy: nicht in Exporten, im Android-Backup oder im Log. Vor http:// gibt es eine Warnung.
@@ -19,7 +21,7 @@ AutoAI, named below, is an AI advisor app that is still in closed beta.
 - Updates: Das Hängen bei "Wird installiert" ist behoben. Ab Android 12 installieren Updates nach diesem ohne Android-Rückfrage (die App schließt sich, eine Benachrichtigung meldet das Update). Ein Update wird nur über https mit passender Prüfsumme installiert.
 - Für Android 16 gebaut. Zwei neue Berechtigungen, die Android ohne Nachfrage erteilt: Netzwerkstatus (für wartende Webhooks) und Updaten ohne Rückfrage.
 
-## Details of the next release
+## Details of 0.4.2
 
 (The English entries below say the same in more detail; the note above is what the app shows.)
 
