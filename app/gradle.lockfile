@@ -106,6 +106,6 @@ org.jetbrains.kotlinx:kotlinx-serialization-bom:1.7.3=debugUnitTestRuntimeClassp
 org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.7.3=debugUnitTestRuntimeClasspath,releaseRuntimeClasspath
 org.jetbrains.kotlinx:kotlinx-serialization-core:1.7.3=debugUnitTestRuntimeClasspath,releaseRuntimeClasspath
 org.jetbrains:annotations:23.0.0=debugUnitTestRuntimeClasspath,releaseRuntimeClasspath
-org.json:json:20240303=debugUnitTestRuntimeClasspath
+org.json:json:20260719=debugUnitTestRuntimeClasspath
 org.jspecify:jspecify:1.0.0=debugUnitTestRuntimeClasspath,releaseRuntimeClasspath
 empty=

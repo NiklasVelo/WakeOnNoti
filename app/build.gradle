@@ -116,7 +116,7 @@ configurations.configureEach { configuration ->
 }
 
 // the org.json the unit tests are compiled against and run against (see below the dependencies)
-def testOrgJson = 'org.json:json:20240303'
+def testOrgJson = 'org.json:json:20260719'
 
 dependencies {
     implementation platform('androidx.compose:compose-bom:2026.12.00')
